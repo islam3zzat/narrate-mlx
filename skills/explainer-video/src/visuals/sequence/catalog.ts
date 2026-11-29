@@ -28,25 +28,4 @@ export const catalog: CatalogEntry<'sequence'> = {
       animate: true,
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Sequence',
-      mode: '3d',
-      narration: 'Caller asks worker and gets a reply.',
-      visual: {
-        type: 'sequence',
-        heading: 'Async RPC',
-        participants: [
-          {id: 'a', label: 'Caller'},
-          {id: 'b', label: 'Worker', tone: 'primary'},
-        ],
-        messages: [
-          {from: 'a', to: 'b', label: 'Dispatch job'},
-          {from: 'b', to: 'a', label: 'Result ACK', reply: true},
-        ],
-        animate: true,
-      },
-    },
-  ],
 };

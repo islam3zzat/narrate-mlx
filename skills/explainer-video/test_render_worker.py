@@ -21,7 +21,7 @@ class RenderWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render.compute_chunks(0, 2)
 
-    def test_render_plan_2d_and_3d_limits_and_overrides(self) -> None:
+    def test_render_plan_limits_and_overrides(self) -> None:
         shell = "/tmp/cache/chrome-headless-shell"
         chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
@@ -29,19 +29,12 @@ class RenderWorkerTests(unittest.TestCase):
             os.environ.pop("EXPLAINER_RENDER_BROWSERS", None)
             os.environ.pop("EXPLAINER_RENDER_CONCURRENCY", None)
 
-            self.assertEqual(render.render_plan("2d", 120, shell, cpus=10), (1, 5))
-            self.assertEqual(render.render_plan("2d", 2650, shell, cpus=10), (4, 2))
-            self.assertEqual(render.render_plan("2d", 2650, chrome, cpus=10), (5, 1))
-
-            b3_short, c3_short = render.render_plan("3d", 300, shell, cpus=10)
-            self.assertLessEqual(b3_short * c3_short, 4)
-            b3_long, c3_long = render.render_plan("3d", 1800, shell, cpus=10)
-            self.assertEqual((b3_long, c3_long), (2, 2))
-            b3_chrome, c3_chrome = render.render_plan("3d", 1800, chrome, cpus=10)
-            self.assertEqual((b3_chrome, c3_chrome), (4, 1))
+            self.assertEqual(render.render_plan(120, shell, cpus=10), (1, 5))
+            self.assertEqual(render.render_plan(2650, shell, cpus=10), (4, 2))
+            self.assertEqual(render.render_plan(2650, chrome, cpus=10), (5, 1))
 
         with mock.patch.dict(os.environ, {"EXPLAINER_RENDER_BROWSERS": "3", "EXPLAINER_RENDER_CONCURRENCY": "2"}):
-            self.assertEqual(render.render_plan("2d", 1000, shell, cpus=10), (3, 2))
+            self.assertEqual(render.render_plan(1000, shell, cpus=10), (3, 2))
 
     def test_audio_tracks_for_delays_and_path_confinement(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,20 +160,19 @@ class RenderWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             render.compute_run_chunks([], 2)
 
-    def test_schedule_for_respects_mode_and_env_toggle(self) -> None:
-        self.assertIsNone(render.schedule_for({"mode": "3d", "totalFrames": 100}))
+    def test_schedule_for_respects_env_toggle(self) -> None:
         with mock.patch.dict(os.environ, {"EXPLAINER_DEDUP": "0"}):
-            self.assertIsNone(render.schedule_for({"mode": "2d", "totalFrames": 100}))
+            self.assertIsNone(render.schedule_for({"totalFrames": 100}))
         with (
             mock.patch.dict(os.environ, {"EXPLAINER_DEDUP": "1"}),
             mock.patch("render.run_cli", return_value=json.dumps({"totalFrames": 100, "uniqueFrames": 100, "runs": []})),
         ):
-            self.assertIsNone(render.schedule_for({"mode": "2d", "totalFrames": 100}))
+            self.assertIsNone(render.schedule_for({"totalFrames": 100}))
         with (
             mock.patch.dict(os.environ, {"EXPLAINER_DEDUP": "1"}),
             mock.patch("render.run_cli", return_value=json.dumps({"totalFrames": 100, "uniqueFrames": 40, "runs": [{"frame": 0, "count": 100}]})),
         ):
-            sched = render.schedule_for({"mode": "2d", "totalFrames": 100})
+            sched = render.schedule_for({"totalFrames": 100})
             self.assertIsNotNone(sched)
             self.assertEqual(sched["uniqueFrames"], 40)
 
@@ -191,7 +183,7 @@ class RenderWorkerTests(unittest.TestCase):
             (wd / "scripts/v1.json").write_text(json.dumps({"title": "t", "scenes": []}), encoding="utf-8")
             (wd / "public/data").mkdir(parents=True)
             (wd / "public/data/v1.json").write_text(
-                json.dumps({"fps": 30, "totalFrames": 30, "mode": "2d", "scenes": [{"id": "s01", "frames": 30, "leadFrames": 0, "visual": {"type": "title"}}]}),
+                json.dumps({"fps": 30, "totalFrames": 30, "scenes": [{"id": "s01", "frames": 30, "leadFrames": 0, "visual": {"type": "title"}}]}),
                 encoding="utf-8",
             )
             with (
@@ -199,7 +191,7 @@ class RenderWorkerTests(unittest.TestCase):
                 mock.patch("render.stage_figures", return_value=([], {})),
                 mock.patch("render.sync_svgs"),
                 mock.patch("render.sync_figures"),
-                mock.patch("render.sync_mode", side_effect=lambda _w, _v, _s: json.loads((wd / "public/data/v1.json").read_text())),
+                mock.patch("render.sync_presentation", side_effect=lambda _w, _v, _s: json.loads((wd / "public/data/v1.json").read_text())),
                 mock.patch("render.schedule_for", return_value=None),
                 mock.patch("render.tool_env", return_value={"PATH": os.environ.get("PATH", "")}),
                 mock.patch("render.ensure_deps"),

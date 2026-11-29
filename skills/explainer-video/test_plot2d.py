@@ -39,7 +39,6 @@ class Plot2DTests(unittest.TestCase):
             "unsafe_idx": script(visual(stages=[{"kind": "point", "label": "pt", "curve": 2, "x": 1}])),
             "unsafe_zoom": script(visual(stages=[{"kind": "zoom", "label": "z", "xDomain": [0, 1]}])),
             "unsafe_dup": script(visual([{"id": "a", "label": "One", "expr": "x"}, {"id": "a", "label": "Two", "expr": "x^2"}])),
-            "mode_3d": script(mode="3d"),
             "focus_ok": script(vis_focus, "Here is sine and cosine. Focus on cosine.", scene={"focus": [{"at": "Focus on cosine", "on": ["c"]}]}),
             "focus_bad": script(vis_focus, "Here is sine and cosine.", scene={"focus": [{"at": "Here is", "on": ["missing"]}]}),
             "lint_en": script(visual(stages=[{"kind": "point", "label": "Anchor", "x": 10}]), "Parabola is shown."),
@@ -65,9 +64,7 @@ class Plot2DTests(unittest.TestCase):
                 self.assertTrue(errs, f"expected errors for {key}")
                 self.assertIn(want, " ".join(errs))
 
-    def test_2d_only_and_focus_targets(self):
-        errs = self.V["mode_3d"]["errors"]
-        self.assertTrue(any('"plot2d" cannot be drawn in "3d" mode' in e for e in errs), errs)
+    def test_focus_targets(self):
         self.assertEqual(self.V["focus_ok"]["errors"], [])
         self.assertTrue(any('unknown id "missing"' in e for e in self.V["focus_bad"]["errors"]))
 

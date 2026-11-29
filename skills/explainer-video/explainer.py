@@ -145,13 +145,12 @@ from render import (
     cmd_review,
     cmd_still,
     cmd_verify,
-    gl_args,
     prepare_still,
     read_data,
     remotion,
     scene_starts,
     still_frame,
-    sync_mode,
+    sync_presentation,
     sync_svgs,
 )
 from validation import (
@@ -397,7 +396,7 @@ def _run() -> None:
     ap.add_argument("--events-file", default=None, metavar="PATH", help="append NDJSON progress events to PATH instead (a clean stream for wrappers; also NARRATE_EVENTS_FILE)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     feat = argparse.ArgumentParser(add_help=False)
-    feat.add_argument("--features", default=None, help="feature flags to turn on for this run, e.g. svg,3d (adds to $NARRATE_FEATURES; see `features`)")
+    feat.add_argument("--features", default=None, help="feature flags to turn on for this run, e.g. svg (adds to $NARRATE_FEATURES; see `features`)")
     feat.add_argument("--events", action="store_true", default=argparse.SUPPRESS, help="write NDJSON progress events to stderr (see events.py; also NARRATE_EVENTS=1)")
     feat.add_argument("--events-file", default=argparse.SUPPRESS, metavar="PATH", help="append NDJSON progress events to PATH instead (a clean stream for wrappers; also NARRATE_EVENTS_FILE)")
     heavy = argparse.ArgumentParser(add_help=False)

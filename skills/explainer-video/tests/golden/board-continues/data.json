@@ -3,7 +3,6 @@
  "title": "Board continues corpus",
  "language": "en",
  "dir": "ltr",
- "mode": "2d",
  "layout": "whiteboard",
  "fps": 30,
  "totalFrames": 1225,

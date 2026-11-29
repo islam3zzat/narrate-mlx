@@ -50,7 +50,7 @@ class SemanticsTests(unittest.TestCase):
         cases = load_cases()
         types = {c["visual"]["type"] for c in cases}
         expected = set(json.loads(tsx(["-e", "import {BUILTIN_CAPABILITIES} from './src/visuals/capabilities.ts'; console.log(JSON.stringify(Object.keys(BUILTIN_CAPABILITIES)))"]).strip().splitlines()[-1]))
-        self.assertGreaterEqual(len(types), 27)
+        self.assertGreaterEqual(len(types), 25)
         self.assertTrue(types.issubset(expected), f"unknown types in semantics_cases.jsonl: {types - expected}")
         self.assertTrue(any(any(c["carried"]) for c in cases), "no case exercises carrying")
 
@@ -73,18 +73,18 @@ class SemanticsTests(unittest.TestCase):
             self.assertEqual(len(res["slots"]), len(res["carried"]), item["type"])
 
     def test_pure_list_loads_without_react(self):
-        """The pure registry (src/visuals/registry.ts) and src/sdk/pure.ts must load in plain node: no react, remotion or three."""
+        """The pure registry (src/visuals/registry.ts) and src/sdk/pure.ts must load in plain node: no react or remotion."""
         code = ("Promise.all([import('./src/visuals/registry.ts'), import('./src/sdk/pure.ts')]).then(() => {"
                 " const m = (typeof require !== 'undefined' && require.cache) || {};"
-                " const bad = Object.keys(m).filter((k) => /node_modules\\/(react|react-dom|remotion|three|@remotion|@react-three|reactflow|@xyflow)\\//.test(k));"
+                " const bad = Object.keys(m).filter((k) => /node_modules\\/(react|react-dom|remotion|@remotion|reactflow|@xyflow)\\//.test(k));"
                 " console.log(JSON.stringify(bad)); })")
         bad = json.loads(tsx(["-e", code]).strip().splitlines()[-1])
         self.assertEqual(bad, [])
-        # and statically: the pure files import only zod and each other (never a .tsx file or a View2D/View3D)
+        # and statically: the pure files import only zod and each other (never a .tsx file or a View2D)
         pure = [HERE / "src/visuals/registry.ts", HERE / "src/visuals/common.ts", HERE / "src/visuals/capabilities.ts",
                 HERE / "src/visuals/meta-lint.ts", HERE / "src/visuals/chars.ts", HERE / "src/visuals/math-expr.ts",
                 HERE / "src/visuals/plot-kit.ts", HERE / "src/visuals/equation/parse.ts", HERE / "src/visuals/stat/format.ts",
-                HERE / "src/visuals/surface3d/mesh.ts", HERE / "src/visuals/catalog-types.ts", HERE / "src/visuals/catalog.ts",
+                HERE / "src/visuals/catalog-types.ts", HERE / "src/visuals/catalog.ts",
                 HERE / "src/sdk/pure.ts", *(HERE / "src/sdk").glob("*-math.ts"),
                 HERE / "src/words.ts", HERE / "src/schema.ts", HERE / "src/types.ts",
                 *(HERE / "src/semantics").glob("*.ts"), *(HERE / "src/visuals").glob("*/capabilities.ts"),
@@ -103,7 +103,7 @@ class SemanticsTests(unittest.TestCase):
                 self.assertTrue(src.startswith(".") or src == "zod", f"{rel}: import of {src} (pure files may import only zod and each other)")
                 if src.startswith("."):
                     target = os.path.normpath(os.path.join(p.parent, src)).replace(str(HERE) + "/", "")
-                    self.assertNotRegex(target, r"View[23]D|\.tsx$|^src/(visuals|kit2d|flow|focus|continuity|rtl|theme|sdk/(view2d|algo-2d))$", f"{rel}: pure file imports a rendering module: {src}")
+                    self.assertNotRegex(target, r"View2D|\.tsx$|^src/(visuals|kit2d|flow|focus|continuity|rtl|theme|sdk/(view2d|algo-2d))$", f"{rel}: pure file imports a rendering module: {src}")
 
 
 if __name__ == "__main__":

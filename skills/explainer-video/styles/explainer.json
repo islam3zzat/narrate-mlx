@@ -33,8 +33,7 @@
     "sequence",
     "class",
     "svg",
-    "timeline",
-    "layers3d"
+    "timeline"
   ],
   "ledger": {
     "required": false,

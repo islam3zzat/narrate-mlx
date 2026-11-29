@@ -3,7 +3,6 @@
  "title": "Gate every request (slides)",
  "language": "en",
  "dir": "ltr",
- "mode": "2d",
  "layout": "slides",
  "speakers": {
   "a": {

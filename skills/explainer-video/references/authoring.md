@@ -1,6 +1,6 @@
 # Script Authoring Guide
 
-Execution-agnostic rules for explainer-video scripts, narration, layouts, 3D, Arabic, and fact ledgers. Pair with `presentation.md` and the active style playbook.
+Execution-agnostic rules for explainer-video scripts, narration, layouts, Arabic, and fact ledgers. Pair with `presentation.md` and the active style playbook.
 
 ## Script JSON Shape
 
@@ -8,7 +8,7 @@ Execution-agnostic rules for explainer-video scripts, narration, layouts, 3D, Ar
 
 - **`style`**: `explainer` (default), `quick-brief`, `status-update`, `exec-overview`, `architecture-walkthrough`, `incident-review`, `podcast`, or custom. Sets default speed, scene/word/duration bounds, optional blame-phrase lint, and ledger rules.
 - **`theme`**: `"cel-sky"` (default 2.5D cel-shaded sky) or `"paper"` (flat neo-brutalist).
-- **`layout`**: optional. **Whiteboard is the default** (hand-drawn strokes, underlines, circles, check marks timed to narration on textured paper; no title bar, counter, chapter cards, or slide transitions). Set `"layout": "slides"` for slides. Whiteboard needs English (`"en"`), 2D, `"paper"` / `"cel-sky"` / omitted `theme` (`"cel-sky"` without `"layout": "slides"` still uses whiteboard), no `chapter`, and `continues` only on `bullets`, `steps`, `flow`, `stance`, `notes`. Hand-drawn text accepts Latin letters with accents, digits, basic punctuation, smart quotes, dashes, ellipsis, bullet, euro — no Unicode arrows (`→`), check marks, emoji, or non-Latin scripts (write `"to"` instead). Blockers fall back to slides when `layout` is omitted and error on `"layout": "whiteboard"`.
+- **`layout`**: optional. **`slides` (paired with `cel-sky` theme) is the default** (title bar, counter, boxed captions, chapter cards, and slide transitions). Set `"layout": "whiteboard"` to opt into the hand-drawn whiteboard (strokes, underlines, circles, check marks timed to narration on textured paper; no title bar, counter, chapter cards, or slide transitions). Whiteboard needs English (`"en"`), no `chapter`, and `continues` only on `bullets`, `steps`, `flow`, `stance`, `notes`. Hand-drawn text accepts Latin letters with accents, digits, basic punctuation, smart quotes, dashes, ellipsis, bullet, euro — no Unicode arrows (`→`), check marks, emoji, or non-Latin scripts (write `"to"` instead). Blockers error on `"layout": "whiteboard"`.
 - **`speakers`** (`podcast`, English only): two speakers keyed by id (`[a-z][a-z0-9]{0,11}`), each with a Gochi-Hand-safe `name` (1–24 chars), `role` (<= 48), and required distinct Kokoro `voice` (e.g. `af_heart`, `am_michael`). Every scene needs `"speaker"` (one turn/scene); both speakers must speak; scripts without `speakers` forbid `"speaker"`; `--voice` / `model="qwen3"` cannot combine with `speakers`.
 
 ## Narration & Word-Timing Sync
@@ -21,11 +21,10 @@ Execution-agnostic rules for explainer-video scripts, narration, layouts, 3D, Ar
 ## `focus` and `continues`
 
 - `"focus": [{"at": "exact narration words", "on": ["id", "from->to"]}]`: spotlights listed parts (dimming others and zooming crowded diagrams) when `"at"` is spoken; `"on": []` clears focus. Use when returning to something already visible, never for initial reveals.
-- `"continues": true`: carries the previous scene's visual forward (same type and shared IDs; `cues` cover only new items). Supported on `graph`/`sequence`/`class` in 2D slides, and on `bullets`/`steps`/`flow`/`stance`/`notes` on whiteboard.
+- `"continues": true`: carries the previous scene's visual forward (same type and shared IDs; `cues` cover only new items). Supported on `graph`/`sequence`/`class` in slides, and on `bullets`/`steps`/`flow`/`stance`/`notes` on whiteboard.
 
-## 3D (`"mode": "3d"`) & Arabic (`"language": "ar"`)
+## Arabic (`"language": "ar"`)
 
-- **3D** requires the `3d` feature flag to be `on`: draws all scenes in WebGL (`layers3d` and `surface3d` are 3D-only; `continues` is unsupported; `focus` works on `graph`, `sequence`, `class`). Keep headings one line, labels short, and always `review` + `verify`.
 - **Arabic** uses SILMA TTS and mirrors layouts right-to-left (Cairo font): write full diacritics (tashkeel) including case endings, spell all numbers/times/percentages as Arabic words, and avoid Latin letters in narration. List items/nodes/messages in spoken order (first appears on the right); check the `LTR`/`RTL` column in Visual Types (`LTR` types are not auto-mirrored, and `code` bodies always draw LTR).
 
 ## Fact Ledger (Strict & Audited Styles)

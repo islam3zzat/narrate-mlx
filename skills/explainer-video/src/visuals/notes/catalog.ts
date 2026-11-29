@@ -19,9 +19,9 @@ export const catalog: CatalogEntry<'notes'> = {
   },
   variants: [
     {
-      id: 'slides',
-      label: 'Slides layout (cel-sky)',
-      theme: 'cel-sky',
+      id: 'whiteboard',
+      label: 'Whiteboard layout',
+      layout: 'whiteboard',
       narration: 'Remember three things. Verify tokens at the edge, keep tokens short-lived, and check every write in full.',
       speakers,
       speaker: 'a',
@@ -30,6 +30,7 @@ export const catalog: CatalogEntry<'notes'> = {
     {
       id: 'continued',
       label: 'Continues the three takeaways',
+      layout: 'whiteboard',
       narration: 'And one more, which both of us agree on. Measure the added latency, so the next review has numbers.',
       speakers,
       speaker: 'b',

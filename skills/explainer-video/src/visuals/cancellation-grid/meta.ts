@@ -16,7 +16,7 @@ export const meta: Meta<'cancellation-grid'> = {
     rules: [
       'Grid bounds: `ftc-1d` `cols` 2..8; `curl-2d`/`divergence-2d` `cols` 2..5, `rows` 2..4; `divergence-3d` `cols`/`rows` 2..3, `depth` 2.',
       'Stages advance through `cells` -> `interior` -> `cancel` -> `boundary` when their `label` is spoken. List stages in spoken order with a keyword from each label (or supply `cues`).',
-      'No `focus`, no `continues`, no 3D mode (even `divergence-3d` draws in crisp 2D isometric SVG), and diagrams always draw left to right.',
+      'No `focus`, no `continues` (`divergence-3d` draws in crisp 2D isometric SVG), and diagrams always draw left to right.',
     ],
   },
   lint: (v, ctx) => {

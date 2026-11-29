@@ -3,7 +3,6 @@ import {Composition, Folder} from 'remotion';
 import constants from './constants.json';
 import {CatalogScene, type CatalogSceneProps} from './CatalogScene';
 import {CATALOG} from './visuals/catalog';
-import {CAPABILITIES} from './visuals/capabilities';
 import type {Visual} from './types';
 import type {CatalogVariant} from './visuals/catalog-types';
 import type {VisualType} from './visuals/registry';
@@ -11,8 +10,8 @@ import type {VisualType} from './visuals/registry';
 const toProps = <T extends VisualType>(type: T, v: CatalogVariant<T>): CatalogSceneProps => ({
   type,
   variantLabel: v.label,
+  layout: v.layout,
   theme: v.theme,
-  mode: v.mode ?? (CAPABILITIES[type].modes[0] as '2d' | '3d'),
   dir: v.dir ?? 'ltr',
   visual: v.visual as Visual,
   narration: v.narration,

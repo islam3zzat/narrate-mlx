@@ -1,4 +1,4 @@
-// Pure helpers for what a "continues" scene carries over (no React, remotion or three imports: semantics/ is read by
+// Pure helpers for what a "continues" scene carries over (no React or remotion imports: semantics/ is read by
 // cli.ts under plain node). continuity.ts re-exports these for the renderer.
 import type {Visual} from '../types';
 

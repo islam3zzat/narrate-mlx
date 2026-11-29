@@ -19,9 +19,9 @@ export const catalog: CatalogEntry<'duo'> = {
   },
   variants: [
     {
-      id: 'slides',
-      label: 'Slides layout (cel-sky)',
-      theme: 'cel-sky',
+      id: 'whiteboard',
+      label: 'Whiteboard layout',
+      layout: 'whiteboard',
       narration: 'Should we put the login service in front of every request? I say yes, because one missed check is a breach.',
       speakers,
       speaker: 'a',

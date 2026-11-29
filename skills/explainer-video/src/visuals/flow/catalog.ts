@@ -18,21 +18,4 @@ export const catalog: CatalogEntry<'flow'> = {
       ],
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Flow',
-      mode: '3d',
-      narration: 'Source bytes tokenize cleanly, batch statically, then stream decoded tokens.',
-      visual: {
-        type: 'flow',
-        heading: 'Inference Chain',
-        nodes: [
-          {label: 'Tokenizer'},
-          {label: 'Batcher'},
-          {label: 'Streamer'},
-        ],
-      },
-    },
-  ],
 };

@@ -180,7 +180,7 @@ class VisualHostTests(unittest.TestCase):
             files = visual_host.render_visual_template(template, slug)
             for name, body in files.items():
                 overlay[str(stage / slug / name)] = body
-            entries.append(visual_host._local_entry(slug, has2d=True, has3d=False))
+            entries.append(visual_host._local_entry(slug))
         for name, body in visual_host._local_bridge_contents(entries).items():
             overlay[str(stage / name)] = body
         r = subprocess.run(
@@ -232,7 +232,7 @@ class VisualHostTests(unittest.TestCase):
                 "fields": "`heading`, `items[]`",
                 "use": "demo",
                 "rules": ["keep short"],
-                "capabilities": {"modes": ["2d"], "continues": False, "boardContinues": True, "focus": "2d", "rtl": "yes"},
+                "capabilities": {"continues": False, "boardContinues": True, "focus": True, "rtl": "yes"},
             }]
         })
         buf = io.StringIO()
@@ -245,7 +245,7 @@ class VisualHostTests(unittest.TestCase):
         run_cli.assert_called_once_with(["visual-docs", "my-vis"])
         out = buf.getvalue()
         self.assertIn("## my-vis", out)
-        self.assertIn("continues=whiteboard only, focus=2D only, rtl=mirrored", out)
+        self.assertIn("continues=whiteboard only, focus=yes, rtl=mirrored", out)
         self.assertIn("- keep short", out)
 
         with self.assertRaises(SystemExit):

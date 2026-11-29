@@ -45,8 +45,6 @@ class SvgSchemaTests(unittest.TestCase):
             "unlisted": script(visual(parts=[{"id": "a", "label": "alpha"}])),
             "dup": script(visual(parts=[{"id": "a", "label": "alpha"}, {"id": "a", "label": "alpha again"}, {"id": "b", "label": "beta"}])),
             "dupgroups": script(visual(GOOD.replace('<g id="b">', '<g id="a">'))),
-            "mode_3d": script(mode="3d"),
-            "mode_2d": script(mode="2d"),
             "focus_ok": script(scene={"focus": [{"at": "beta", "on": ["b"]}]}),
             "focus_bad": script(scene={"focus": [{"at": "beta", "on": ["zzz"]}]}),
             "focus_link": script(scene={"focus": [{"at": "beta", "on": ["a->b"]}]}),
@@ -77,11 +75,6 @@ class SvgSchemaTests(unittest.TestCase):
         self.assertIn('<g id="b"> is not listed in parts', self.V["unlisted"]["errors"][0])
         self.assertIn('duplicate part id "a"', " ".join(self.V["dup"]["errors"]))
         self.assertIn("duplicate id", " ".join(self.V["dupgroups"]["errors"]))
-
-    def test_svg_is_two_d_only(self):
-        errs = self.V["mode_3d"]["errors"]
-        self.assertTrue(any('"svg" cannot be drawn in "3d" mode' in e for e in errs), errs)
-        self.assertEqual(self.V["mode_2d"]["errors"], [])
 
     def test_focus_resolves_part_ids(self):
         self.assertEqual(self.V["focus_ok"]["errors"], [])
@@ -121,19 +114,14 @@ class SvgFeatureFlagTests(unittest.TestCase):
         errs = self.run_validate("")
         self.assertEqual(len(errs), 1)
         self.assertIn('"svg" visuals are behind a feature flag that is off (add --features svg or set NARRATE_FEATURES=svg', errs[0])
-        self.assertEqual(self.run_validate("3d"), errs)
+        self.assertEqual(self.run_validate("arabic"), errs)
 
     def test_on_with_the_flag(self):
         self.assertEqual(self.run_validate("svg"), [])
-        self.assertEqual(self.run_validate("3d,svg"), [])
         self.assertEqual(self.run_validate("arabic svg"), [])
 
     def test_other_visuals_unaffected_when_off(self):
         self.assertEqual(self.run_validate("", script(vis={"type": "bullets", "heading": "h", "items": ["a"]})), [])
-
-    def test_svg_in_a_3d_script_fails_even_with_both_flags(self):
-        errs = self.run_validate("3d,svg", script(mode="3d"))
-        self.assertTrue(any('"svg" cannot be drawn in "3d" mode' in e for e in errs), errs)
 
 
 class SvgTimingTests(unittest.TestCase):

@@ -27,17 +27,5 @@ export const catalog: CatalogEntry<'callout'> = {
         tone: 'warn',
       },
     },
-    {
-      id: '3d',
-      label: '3D Plinth',
-      mode: '3d',
-      narration: 'Constant memory keeps generation speed steady on arbitrarily long documents.',
-      visual: {
-        type: 'callout',
-        heading: 'Invariant',
-        big: 'O(1) State Per Step',
-        text: 'Bounded state lets streaming decoding sustain throughput over million-token streams.',
-      },
-    },
   ],
 };

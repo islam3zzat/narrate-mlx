@@ -16,8 +16,7 @@ assert.deepEqual(
 );
 
 for (const must of [
-  'src/three/common.tsx', 'src/flow.tsx', 'src/kit2d.tsx', 'src/focus.ts', 'src/continuity.ts', 'src/SceneChrome.tsx',
-  'src/three/cards-kit.tsx', 'src/three/process-kit.tsx', 'src/three/diagram-kit.tsx',
+  'src/flow.tsx', 'src/kit2d.tsx', 'src/focus.ts', 'src/continuity.ts', 'src/SceneChrome.tsx',
 ]) {
   assert.ok(checkedLabels.includes(must), `${must} must be covered by the hygiene lint`);
 }

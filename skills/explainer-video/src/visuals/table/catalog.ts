@@ -18,21 +18,4 @@ export const catalog: CatalogEntry<'table'> = {
       ],
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Table',
-      mode: '3d',
-      narration: 'CPU baseline trails GPU throughput.',
-      visual: {
-        type: 'table',
-        heading: 'Hardware Tiers',
-        headers: ['Target', 'Tokens/sec'],
-        rows: [
-          ['CPU', '18'],
-          ['GPU', '240'],
-        ],
-      },
-    },
-  ],
 };

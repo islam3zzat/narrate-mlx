@@ -362,7 +362,7 @@ class RenderEventsTests(EventsBase):
             (wd / "scripts").mkdir()
             (wd / "scripts/v1.json").write_text(json.dumps({"title": "t", "scenes": []}), encoding="utf-8")
             (wd / "public/data").mkdir(parents=True)
-            data = {"fps": 30, "totalFrames": 30, "mode": "2d", "scenes": [{"id": "s01", "frames": 30, "leadFrames": 0, "visual": {"type": "title"}}]}
+            data = {"fps": 30, "totalFrames": 30, "scenes": [{"id": "s01", "frames": 30, "leadFrames": 0, "visual": {"type": "title"}}]}
             (wd / "public/data/v1.json").write_text(json.dumps(data), encoding="utf-8")
 
             def fake_mux(chunks, tracks, total, fps, out):
@@ -375,7 +375,7 @@ class RenderEventsTests(EventsBase):
                     mock.patch("render.stage_figures", return_value=([], {})),
                     mock.patch("render.sync_svgs"),
                     mock.patch("render.sync_figures"),
-                    mock.patch("render.sync_mode", return_value=data),
+                    mock.patch("render.sync_presentation", return_value=data),
                     mock.patch("render.schedule_for", return_value=None),
                     mock.patch("render.render_videos_worker") as worker,
                     mock.patch("render.mux_chunks", side_effect=fake_mux),

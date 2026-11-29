@@ -103,15 +103,13 @@ def render_visual_template(template: str, slug: str) -> dict[str, str]:
     return out
 
 
-def _local_entry(slug: str, *, has2d: bool, has3d: bool) -> dict:
+def _local_entry(slug: str) -> dict:
     """Bridge-generation entry for one user-local visual."""
     return {
         "slug": slug,
         "ident": _to_ident(slug),
         "pascal": _to_pascal(slug),
         "key": _prop_key(slug),
-        "has2d": has2d,
-        "has3d": has3d,
     }
 
 
@@ -141,15 +139,9 @@ def _local_bridge_contents(entries: list[dict]) -> dict[str, str]:
     lazy_2d = "\n".join(
         f"const {e['pascal']}2D = lazyView<View2DProps<'{e['slug']}'>>(() => import('./{e['slug']}/View2D').then((m) => ({{default: m.View2D}})), '{e['slug']}-2d');"
         for e in entries
-        if e["has2d"]
-    )
-    lazy_3d = "\n".join(
-        f"const {e['pascal']}3D = lazyView<Visual3DProps<Extract<Visual, {{type: '{e['slug']}'}}>>>(() => import('./{e['slug']}/View3D').then((m) => ({{default: m.View3D}})), '{e['slug']}-3d');"
-        for e in entries
-        if e["has3d"]
     )
     view_body = "\n".join(
-        f"  {e['key']}: {{View2D: {e['pascal'] + '2D' if e['has2d'] else 'null'}, View3D: {e['pascal'] + '3D' if e['has3d'] else 'null'}}},"
+        f"  {e['key']}: {e['pascal']}2D,"
         for e in entries
     )
 
@@ -181,12 +173,9 @@ def _local_bridge_contents(entries: list[dict]) -> dict[str, str]:
         ),
         "views.tsx": (
             "// GENERATED from user-local visuals (~/.config/explainer-video/visuals). Gitignored.\n"
-            "import type {Visual} from '../types';\n"
-            "import type {Visual3DProps} from '../three/common';\n"
             "import type {View2DProps} from '../visuals/props';\n"
             "import {lazyView} from '../visuals/lazy-view';\n\n"
-            f"{lazy_2d}\n"
-            f"{lazy_3d}\n\n"
+            f"{lazy_2d}\n\n"
             "export const LOCAL_VIEWS = {\n"
             f"{view_body}\n"
             "};\n"
@@ -227,12 +216,10 @@ def _sync_local_visuals_locked() -> list[str]:
             missing = [f for f in _REQUIRED_VISUAL_FILES if not (d / f).is_file()]
             if missing:
                 die(f"user visual '{slug}' at {d} is missing required file(s): {', '.join(missing)}")
-            has2d = (d / "View2D.tsx").is_file()
-            has3d = (d / "View3D.tsx").is_file()
-            if not has2d and not has3d:
-                die(f"user visual '{slug}' at {d} must provide at least View2D.tsx or View3D.tsx")
+            if not (d / "View2D.tsx").is_file():
+                die(f"user visual '{slug}' at {d} must provide View2D.tsx")
             source_dirs[slug] = d
-            entries.append(_local_entry(slug, has2d=has2d, has3d=has3d))
+            entries.append(_local_entry(slug))
 
     bridge_names = {"capabilities.ts", "registry.ts", "views.tsx", "catalog.ts", _SYNC_LOCK}
     for child in list(LOCAL_STAGE.iterdir()):
@@ -352,15 +339,14 @@ def cmd_visual_docs(visual_type: str | None = None, as_json: bool = False) -> No
     blocks: list[str] = []
     for entry in types:
         cap = entry.get("capabilities") or {}
-        modes = "/".join(cap.get("modes") or [])
-        cont = "2D only" if cap.get("continues") else ("whiteboard only" if cap.get("boardContinues") else "no")
-        focus = {"both": "2D and 3D", "2d": "2D only"}.get(cap.get("focus"), "no")
+        cont = "yes" if cap.get("continues") else ("whiteboard only" if cap.get("boardContinues") else "no")
+        focus = "yes" if cap.get("focus") else "no"
         rtl = "mirrored" if cap.get("rtl") == "yes" else "not mirrored"
         lines = [
             f"## {entry['type']}",
             f"Use: {entry['use']}",
             f"Fields: {entry['fields']}",
-            f"Supports: modes={modes}, continues={cont}, focus={focus}, rtl={rtl}",
+            f"Supports: continues={cont}, focus={focus}, rtl={rtl}",
         ]
         rules = entry.get("rules") or []
         if rules:
@@ -454,7 +440,6 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
     meta = json.loads(run_cli(["catalog-props", slug]))
     specs, (det_tile_idx, det_frame) = build_check_frames(meta)
     base_props = dict(meta["defaultProps"])
-    gl = os.environ.get("EXPLAINER_GL", "angle") if meta.get("modes") == ["3d"] else None
 
     target_sheet = (out_png.expanduser().resolve() if out_png else (SKILL / "out/visual-check" / f"{slug}.png"))
     target_sheet.parent.mkdir(parents=True, exist_ok=True)
@@ -486,7 +471,6 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
                     "vid": slug,
                     "compositionId": slug,
                     "inputProps": base_props,
-                    "gl": gl,
                     "concurrency": 2,
                     "frames": worker_frames,
                 }

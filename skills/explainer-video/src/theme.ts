@@ -106,7 +106,7 @@ export const loadFonts = (arabic = false): Promise<void> => {
  * measurement, which never re-runs when a font swaps in under a fixed-size node) mounts with the final fonts.
  * Holds a Remotion delayRender handle and releases it in an effect after the gated tree has committed, so the scene's
  * own delayRenders are registered first and no frame is captured showing the placeholder.
- * Suspense safety (same convention as useFontsReady in three/common.tsx): a discarded render pass never commits, so
+ * Suspense safety: a discarded render pass never commits, so
  * its handle is released from the load promise when that pass's `committed` ref is still false; a committed pass
  * releases on readiness or on unmount. The fontsDone memo makes a remount after fonts settled start ready, with no
  * handle at all.

@@ -9,13 +9,13 @@ import {z} from 'zod';
 import {text} from './visuals/common';
 import {textCharIssues} from './visuals/chars';
 import {BuiltinVisualSchema, VisualSchema, describe as describeVisual, focusTargetsOf, speakerRefsOf} from './visuals/registry';
-import {BOARD_CONTINUES_TYPES, CAPABILITIES, DIAGRAM_TYPES, DIALOGUE_TYPES, THREE_D_TYPES} from './visuals/capabilities';
+import {BOARD_CONTINUES_TYPES, CAPABILITIES, DIAGRAM_TYPES, DIALOGUE_TYPES} from './visuals/capabilities';
 import {normWord, arVariants, sameWord, normName} from './words';
 import {StyleNameSchema} from './styles';
 import {THEMES} from './themes';
 
-// Which types support `focus`, `continues` and 3D comes from each type's capabilities (src/visuals/<type>/capabilities.ts).
-export {DIAGRAM_TYPES, THREE_D_TYPES};
+// Which types support `focus` and `continues` comes from each type's capabilities (src/visuals/<type>/capabilities.ts).
+export {DIAGRAM_TYPES};
 const isDiagram = (v: ScriptVisual): boolean => (DIAGRAM_TYPES as readonly string[]).includes(v.type);
 
 export {normWord, arVariants, sameWord, normName};
@@ -94,16 +94,14 @@ const buildSceneSchema = <S extends z.ZodTypeAny>(visualSchema: S) =>
 export const SceneSchema = buildSceneSchema(VisualSchema);
 
 export const LANGUAGES = ['en', 'ar'] as const;
-export const MODES = ['2d', '3d'] as const;
 
 const buildScriptSchema = <S extends z.ZodTypeAny>(sceneSchema: S) =>
   z
     .strictObject({
       $schema: z.string().optional(),
       language: z.enum(LANGUAGES).default('en').describe('Narration language: "en" (default, Kokoro voice) or "ar" (Modern Standard Arabic, SILMA voice). "ar" also mirrors every layout right to left. Arabic narration must be fully vowelled (tashkeel), with numbers written as words and no Latin letters'),
-      mode: z.enum(MODES).default('2d').describe('"2d" (default) or "3d": every scene is drawn in 3D (WebGL), with depth used for meaning (staircases, terraces, stacks); allows the 3D-only layers3d type. continues is not supported in 3D; graph direction is ignored (3D graphs always recede into depth)'),
       theme: z.enum(THEMES).optional().describe('Visual theme: "cel-sky" (2.5D cel-shaded sky, default) or "paper" (flat neo-brutalist dotted paper)'),
-      layout: z.enum(['whiteboard', 'slides']).optional().describe('Layout: absent = automatic (the whiteboard whenever the script allows it, else slides); "whiteboard" = hand-drawn board (strokes, underlines and check marks drawn on in time with the narration; no title bar, counter or slide transitions), an error if the script cannot use it; "slides" = title bar, counter, boxed captions and slide transitions. The board needs English, 2D, the paper theme, no chapter cards, and `continues` only on bullets, steps, flow, stance and notes (the carried part is drawn finished). title, bullets, flow, steps, fanout, compare and callout are drawn by hand, every other 2D type is shown on the board in a sketched, hand-lettered style'),
+      layout: z.enum(['whiteboard', 'slides']).optional().describe('Layout: absent or "slides" = slide presentation (default, paired with the "cel-sky" theme unless "theme" is set; title bar, counter, boxed captions and slide transitions); "whiteboard" = opt-in hand-drawn board (strokes, underlines and check marks drawn on in time with the narration; no title bar, counter or slide transitions), an error if the script cannot use it. The board needs English, no chapter cards, and `continues` only on bullets, steps, flow, stance and notes (the carried part is drawn finished). title, bullets, flow, steps, fanout, compare, callout, duo, stance and notes are drawn by hand, every other type is shown on the board in a sketched, hand-lettered style'),
       style: StyleNameSchema.optional().describe('Audience/purpose style (explainer.py styles lists them;). Sets default speed, scene and length bounds, narration lints and what a fact ledger must cover. Absent = "explainer"'),
       speakers: z.record(z.string(), SpeakerSchema).optional().describe('Two-voice dialogue (podcast style): exactly 2 speakers keyed by id (lowercase letters and digits, starting with a letter, up to 12; e.g. "a", "b"); then every scene needs a `speaker`, one scene per turn. English only; --voice cannot be used'),
       title: text('Video title, shown top-left'),
@@ -111,7 +109,6 @@ const buildScriptSchema = <S extends z.ZodTypeAny>(sceneSchema: S) =>
     })
     .superRefine((rawV, ctx) => {
       const v = rawV as {
-        mode: '2d' | '3d';
         theme?: string;
         language: 'en' | 'ar';
         layout?: 'whiteboard' | 'slides';
@@ -152,20 +149,8 @@ const buildScriptSchema = <S extends z.ZodTypeAny>(sceneSchema: S) =>
         if (speakerIds && s.speaker === undefined) ctx.addIssue({code: 'custom', path: ['scenes', i, 'speaker'], message: `needs a "speaker" (${speakerIds.join(' or ')}): the script declares speakers`});
         else if (speakerIds && s.speaker !== undefined && !speakerIds.includes(s.speaker)) ctx.addIssue({code: 'custom', path: ['scenes', i, 'speaker'], message: `unknown speaker "${s.speaker}" (declared: ${speakerIds.join(', ')})`});
         else if (!speakerIds && s.speaker !== undefined) ctx.addIssue({code: 'custom', path: ['scenes', i, 'speaker'], message: 'speaker needs "speakers" at the top of the script'});
-        if ((THREE_D_TYPES as readonly string[]).includes(s.visual.type) && v.mode !== '3d') ctx.addIssue({code: 'custom', path: ['scenes', i, 'visual', 'type'], message: `"${s.visual.type}" needs "mode": "3d" at the top of the script`});
-        if (!(THREE_D_TYPES as readonly string[]).includes(s.visual.type) && !(CAPABILITIES[s.visual.type].modes as readonly string[]).includes(v.mode)) ctx.addIssue({code: 'custom', path: ['scenes', i, 'visual', 'type'], message: `"${s.visual.type}" cannot be drawn in "${v.mode}" mode (it supports: ${(CAPABILITIES[s.visual.type].modes as readonly string[]).join(', ')}); ${v.mode === '3d' ? 'remove "mode": "3d" from the top of the script or use another visual type' : 'use another visual type'}`});
-        if (v.mode === '3d' && ((s.visual.type === 'mermaid' && (s.visual as {build?: boolean}).build) || (s.focus && CAPABILITIES[s.visual.type].focus === '2d'))) {
-          const msg = s.visual.type === 'mermaid'
-            ? 'build and focus on mermaid scenes are 2D only; remove them in 3D mode'
-            : `focus on "${s.visual.type}" scenes is 2D only; remove it in 3D mode`;
-          ctx.addIssue({code: 'custom', path: ['scenes', i, 'visual'], message: msg});
-        }
         if (!s.continues) return;
         if (s.chapter) ctx.addIssue({code: 'custom', path: ['scenes', i, 'chapter'], message: 'chapter cannot be combined with continues (a continuation keeps the previous diagram on screen across the cut)'});
-        if (v.mode === '3d') {
-          ctx.addIssue({code: 'custom', path: ['scenes', i, 'continues'], message: 'continues is not supported in 3D mode yet; remove it (the next scene then draws the diagram again)'});
-          return;
-        }
         const prev = (v.scenes[i - 1] as {visual: ScriptVisual} | undefined)?.visual;
         const where = {code: 'custom' as const, path: ['scenes', i, 'continues']};
         const onBoard = !isDiagram(s.visual) && BOARD_CONTINUES_TYPES.includes(s.visual.type);
@@ -174,7 +159,7 @@ const buildScriptSchema = <S extends z.ZodTypeAny>(sceneSchema: S) =>
         else if (prev.type !== s.visual.type) ctx.addIssue({...where, message: `the previous scene is a "${prev.type}", this one a "${s.visual.type}"; continues needs the same type`});
         else if (onBoard) {
           // a board type is continued by the board drawing only: the slide view has no carried state for it
-          if (resolveLayout(v, v.layout) !== 'whiteboard') ctx.addIssue({...where, message: `continues on "${s.visual.type}" needs the whiteboard layout, which this script cannot use (${v.layout === 'slides' ? 'layout is "slides"' : 'see the other whiteboard issues'}); remove continues or fix the script for the board`});
+          if (resolveLayout(v, v.layout) !== 'whiteboard') ctx.addIssue({...where, message: `continues on "${s.visual.type}" needs "layout": "whiteboard" (the default layout is "slides"); set "layout": "whiteboard" at the top of the script or remove continues`});
           else if (!describeVisual(s.visual as never, prev as never).carried.some(Boolean)) ctx.addIssue({...where, message: `shares no leading ${s.visual.type === 'flow' ? 'nodes' : 'items'} with the previous scene; keep the carried ones first, unchanged and in the same order`});
         } else if (!(focusTargetsOf(s.visual)?.ids ?? []).some((id) => (focusTargetsOf(prev)?.ids ?? []).includes(id))) ctx.addIssue({...where, message: 'shares no ids with the previous scene; reuse the ids of the parts that carry over'});
       });

@@ -86,7 +86,7 @@ class Words(unittest.TestCase):
 
 class EnvAndCodes(unittest.TestCase):
     def test_new_env_vars_pass_from_the_server_environment_only(self):
-        parent = {"PATH": "/usr/bin", "HOME": "/h", "NARRATE_FEATURES": "svg,3d", "EXPLAINER_PRONOUNCE_FILE": "/p.json", "EXPLAINER_BROWSER": "/b",
+        parent = {"PATH": "/usr/bin", "HOME": "/h", "NARRATE_FEATURES": "svg,arabic", "EXPLAINER_PRONOUNCE_FILE": "/p.json", "EXPLAINER_BROWSER": "/b",
                   "EXPLAINER_USER_VISUALS_DIR": "/v", "EXPLAINER_TTS_DIR": "/x", "EXPLAINER_CLI_TIMEOUT": "9", "NARRATE_EVENTS_FILE": "/e", "NODE_OPTIONS": "--x"}
         env = policy.child_env(parent, Path("/l"), Path("/j"))
         for k in ("NARRATE_FEATURES", "EXPLAINER_PRONOUNCE_FILE", "EXPLAINER_BROWSER", "EXPLAINER_USER_VISUALS_DIR"):

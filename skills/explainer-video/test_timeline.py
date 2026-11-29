@@ -44,7 +44,6 @@ class TimelineTests(unittest.TestCase):
             "lim_at": script(visual([ev(" ", "alert"), ev("2", "ack")])),
             "lim_dup": script(visual([ev("1", "alert", id="x"), ev("2", "ack", id="x")])),
             "all_sm": script(visual(evs_sm)),
-            "mode_3d": script(mode="3d"),
             "continues": two,
             "focus_ok": script(vis_focus, scene={"focus": [{"at": "alert fired", "on": ["a"]}, {"at": "ack", "on": []}]}),
             "focus_bad": script(vis_focus, scene={"focus": [{"at": "alert fired", "on": ["nope"]}]}),
@@ -85,9 +84,7 @@ class TimelineTests(unittest.TestCase):
         out = json.loads(tsx(["src/cli.ts", "describe"], json.dumps([{"visual": visual(), "prev": None}])))
         self.assertEqual(out, [{"slots": ["alert", "ack"], "carried": [False, False]}])
 
-    def test_two_d_only_and_no_continues(self):
-        errs = self.V["mode_3d"]["errors"]
-        self.assertTrue(any('"timeline" cannot be drawn in "3d" mode' in e for e in errs), errs)
+    def test_no_continues(self):
         self.assertTrue(any("continues works on" in e for e in self.V["continues"]["errors"]))
 
     def test_focus_names_event_ids(self):

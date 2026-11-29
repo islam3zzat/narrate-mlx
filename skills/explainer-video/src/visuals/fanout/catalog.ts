@@ -18,21 +18,4 @@ export const catalog: CatalogEntry<'fanout'> = {
       ],
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Fanout',
-      mode: '3d',
-      narration: 'Our router dispatches requests to coding experts and logic experts.',
-      visual: {
-        type: 'fanout',
-        heading: 'Expert Dispatch',
-        source: {label: 'Router'},
-        targets: [
-          {label: 'Coding', sub: 'Syntax specialist'},
-          {label: 'Logic', sub: 'Reasoning specialist'},
-        ],
-      },
-    },
-  ],
 };

@@ -1,7 +1,7 @@
 /**
  * Warm @remotion/renderer worker for tests/golden.py and cmd_review/cmd_verify.
  * Uses cached bundle + zero-copy loopback server (or `cfg.serveUrl` / `keepBundle` when specified),
- * opens at most one headless Chrome per OpenGL mode (2D vs 3D), selects each composition once,
+ * opens one headless Chrome browser, selects each composition once,
  * and renders all target frames. Reads JSON config from stdin; exits non-zero on any error.
  */
 import { bundle } from '@remotion/bundler';
@@ -64,73 +64,59 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 try {
-  // Group videos by OpenGL mode (null for 2D, 'angle' etc. for 3D) so each mode shares one browser.
-  const groups = new Map();
-  for (const v of cfg.videos) {
-    const key = v.gl ?? '';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(v);
-  }
-
-  for (const [glKey, vids] of groups) {
-    const chromiumOptions = glKey ? { gl: glKey } : {};
-    const browserExecutable = cfg.browserExecutable || undefined;
-    const browser = await tracker.launch('chrome', {
-      browserExecutable,
-      chromiumOptions,
-      logLevel: 'error',
-    });
-    try {
-      for (const v of vids) {
-        if (!v.frames || v.frames.length === 0) continue;
-        const compId = v.compositionId || 'Explainer';
-        const baseInputProps = v.inputProps ?? { videoId: v.vid };
-        const compCache = new Map();
-        const getComp = async (props) => {
-          const key = JSON.stringify(props);
-          if (compCache.has(key)) return compCache.get(key);
-          const p = selectComposition({
+  const browserExecutable = cfg.browserExecutable || undefined;
+  const browser = await tracker.launch('chrome', {
+    browserExecutable,
+    logLevel: 'error',
+  });
+  try {
+    for (const v of cfg.videos) {
+      if (!v.frames || v.frames.length === 0) continue;
+      const compId = v.compositionId || 'Explainer';
+      const baseInputProps = v.inputProps ?? { videoId: v.vid };
+      const compCache = new Map();
+      const getComp = async (props) => {
+        const key = JSON.stringify(props);
+        if (compCache.has(key)) return compCache.get(key);
+        const p = selectComposition({
+          serveUrl,
+          id: compId,
+          inputProps: props,
+          puppeteerInstance: browser,
+          browserExecutable,
+          logLevel: 'error',
+        });
+        compCache.set(key, p);
+        return p;
+      };
+      await getComp(baseInputProps);
+      let idx = 0;
+      const conc = Math.max(1, Math.min(v.concurrency || 1, v.frames.length));
+      async function worker() {
+        while (idx < v.frames.length) {
+          const item = v.frames[idx++];
+          const itemProps = item.inputProps ?? baseInputProps;
+          const composition = await getComp(itemProps);
+          fs.mkdirSync(path.dirname(item.output), { recursive: true });
+          await renderStill({
+            composition,
             serveUrl,
-            id: compId,
-            inputProps: props,
+            output: item.output,
+            frame: item.frame,
+            inputProps: itemProps,
             puppeteerInstance: browser,
             browserExecutable,
-            chromiumOptions,
+            overwrite: true,
+            timeoutInMilliseconds: cfg.timeoutMs ?? 60000,
             logLevel: 'error',
           });
-          compCache.set(key, p);
-          return p;
-        };
-        await getComp(baseInputProps);
-        let idx = 0;
-        const conc = Math.max(1, Math.min(v.concurrency || 1, v.frames.length));
-        async function worker() {
-          while (idx < v.frames.length) {
-            const item = v.frames[idx++];
-            const itemProps = item.inputProps ?? baseInputProps;
-            const composition = await getComp(itemProps);
-            fs.mkdirSync(path.dirname(item.output), { recursive: true });
-            await renderStill({
-              composition,
-              serveUrl,
-              output: item.output,
-              frame: item.frame,
-              inputProps: itemProps,
-              puppeteerInstance: browser,
-              browserExecutable,
-              chromiumOptions,
-              overwrite: true,
-              timeoutInMilliseconds: cfg.timeoutMs ?? 60000,
-              logLevel: 'error',
-            });
-          }
         }
-        await Promise.all(Array.from({ length: conc }, worker));
       }
-    } finally {
-      tracker.release(browser);
-      await browser.close({ silent: true });
+      await Promise.all(Array.from({ length: conc }, worker));
     }
+  } finally {
+    tracker.release(browser);
+    await browser.close({ silent: true });
   }
   if (cfg.keepBundle && ownEphemeralBundle) {
     process.stdout.write(JSON.stringify({ serveUrl }) + '\n');

@@ -38,7 +38,7 @@ Every capability separates into three layers:
 
 1. **Pure Domain Core (`skills/explainer-video/references/` + `src/visuals/<type>/meta.ts`):**
    - `presentation.md` — storytelling and Mayer multimedia principles.
-   - `authoring.md` — execution-agnostic script JSON shape, whiteboard vs. `slides` rules, `speakers`/`podcast`, `focus` & `continues`, 3D, Arabic/RTL, and fact ledger schema/extraction rules.
+   - `authoring.md` — execution-agnostic script JSON shape, whiteboard vs. `slides` rules, `speakers`/`podcast`, `focus` & `continues`, Arabic/RTL, and fact ledger schema/extraction rules.
    - `pronunciation-rules.md` — Kokoro phonetic spelling, acronym, plural, and scoping rules.
    - `src/visuals/<type>/meta.ts` — single source of truth for visual capabilities, fields, lint rules, and per-type docs (`visualDocs()` includes both built-in `DOCS_ORDER` and user-local `REGISTRY` types).
    - Pure references stay inside `skills/explainer-video/references/` so copying `skills/` as a whole remains self-contained.
@@ -72,6 +72,6 @@ Every capability separates into three layers:
 
 - **Measured context & consistency gains:** `make-explainer-video.md` shrank from `70,664 B` to `20,418 B` (`< 20 KB`), `fix-pronunciation.md` from `7,210 B` to `3,886 B`, and `skills/explainer-video/SKILL.md` from `50,526 B` to `17,879 B`, with zero CLI/MCP contradictions verified by `test_prompts.py` and `check-generated`.
 - **Trade-offs & mitigations:**
-  - Lazy visual docs trade upfront tokens for an extra `visuals_list(type)` / `visual docs <type>` lookup before authoring complex visuals; mitigated by keeping capability flags (`2D/3D`, `cont`, `focus`, `LTR/RTL`) in the compact table.
+  - Lazy visual docs trade upfront tokens for an extra `visuals_list(type)` / `visual docs <type>` lookup before authoring complex visuals; mitigated by keeping capability flags (`cont`, `focus`, `LTR/RTL`) in the compact table.
   - Zero-shell clients remain headless for `speak` auditioning (`ResourceLink` WAVs rather than speaker playback) and require client elicitation for global pronunciation writes — accepted to keep remote and untrusted-client security intact.
   - Re-evaluate `MCP=all` vs. `MCP=desktop` default install ergonomics once detached supervisor adoption lands.

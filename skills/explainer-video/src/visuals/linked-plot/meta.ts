@@ -17,7 +17,7 @@ export const meta: Meta<'linked-plot'> = {
     rules: [
       'Specify `expr` or `points` on at least one panel: omitting `top` derives the integral of `bottom` anchored at `anchor` (default `F(xMin) = 0`); omitting `bottom` derives the derivative of `top`.',
       'Stages advance the shared vertical cursor `x` when their `label` is spoken; list stages in spoken order with a keyword from each label (or add `cues`).',
-      '`focus` targets `"top"` or `"bottom"` to highlight one panel. No `continues`, no 3D, drawn left to right.',
+      '`focus` targets `"top"` or `"bottom"` to highlight one panel. No `continues`, drawn left to right.',
     ],
   },
   lint: (v, ctx) => {

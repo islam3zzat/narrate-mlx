@@ -11,8 +11,7 @@ from env import die, warn
 # Known feature flags. One line each: what it unlocks. All are off unless listed in $NARRATE_FEATURES or passed as --features,
 # except the names in DEFAULT_ON_FEATURES, which are on unless switched off with a "-name" entry (e.g. --features=-transcripts).
 FEATURES = {
-    "svg": 'scenes of type "svg": drawings you author as strict SVG, parts revealed at the narration words, in the project theme (2D only)',
-    "3d": 'scripts with "mode": "3d": every scene drawn in WebGL, plus the 3D-only layers3d and surface3d types',
+    "svg": 'scenes of type "svg": drawings you author as strict SVG, parts revealed at the narration words, in the project theme',
     "transcripts": "`explainer.py transcript`: turn a WebVTT/SRT/Zoom meeting transcript into plain `[HH:MM:SS] Speaker: text` lines. On by default: --features=-transcripts or NARRATE_FEATURES=-transcripts turns it off",
     "arabic": "setup/doctor only: the SILMA environment for Arabic narration (does not gate scripts)",
     "mcp": "install/uninstall/doctor: register and health-check the narrate-mcp stdio server (skills/narrate-mcp). On by default: NARRATE_FEATURES=-mcp turns it off",
@@ -81,8 +80,6 @@ def lang_of(script: dict) -> str:
 def feature_errors(vid: str, script: dict) -> list[str]:
     """Scripts that use a feature whose flag is off. Also run by render and still, because data from an earlier flagged run can exist."""
     errs: list[str] = []
-    if script.get("mode") == "3d" and not feature_on("3d"):
-        errs.append(f'{vid}: "mode": "3d" is behind a feature flag that is off (add --features 3d or set NARRATE_FEATURES=3d)')
     if not feature_on("svg"):
         for sc in script["scenes"]:
             if sc["visual"]["type"] == "svg":

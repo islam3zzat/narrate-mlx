@@ -59,7 +59,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-async function renderChunkToTs({ chunk, v, browser, browserExecutable, chromiumOptions, conc, onFrame }) {
+async function renderChunkToTs({ chunk, v, browser, browserExecutable, conc, onFrame }) {
   const deduped = Array.isArray(chunk.runs);
   const frameMap = deduped ? chunk.runs.map((r) => r.frame) : null;
   const inputProps = frameMap ? { videoId: v.vid, frameMap } : { videoId: v.vid };
@@ -127,7 +127,6 @@ async function renderChunkToTs({ chunk, v, browser, browserExecutable, chromiumO
     inputProps,
     puppeteerInstance: browser,
     browserExecutable,
-    chromiumOptions,
     logLevel: 'error',
   });
 
@@ -138,7 +137,6 @@ async function renderChunkToTs({ chunk, v, browser, browserExecutable, chromiumO
       inputProps,
       puppeteerInstance: browser,
       browserExecutable,
-      chromiumOptions,
       concurrency: conc,
       scale,
       frameRange,
@@ -192,7 +190,6 @@ try {
 
   for (const v of cfg.videos) {
     if (!v.chunks || v.chunks.length === 0) continue;
-    const chromiumOptions = v.gl ? { gl: v.gl } : {};
     const conc = Math.max(1, v.concurrency || 1);
     const deduped = Array.isArray(v.chunks[0]?.runs);
     const preset = v.x264Preset || 'veryfast';
@@ -201,8 +198,7 @@ try {
       `[render-worker] ${v.vid}: ${v.chunks.length} chunk(s) x ${conc} tab(s)` +
       `${deduped ? ' (dedup)' : ''}` +
       ` preset=${preset}` +
-      `${scale !== 1 ? ` scale=${scale.toFixed(3)}` : ''}` +
-      `${v.gl ? ` (--gl=${v.gl})` : ''}\n`,
+      `${scale !== 1 ? ` scale=${scale.toFixed(3)}` : ''}\n`,
     );
 
     const totalRenderFrames = v.chunks.reduce(
@@ -217,7 +213,6 @@ try {
         fs.mkdirSync(path.dirname(chunk.output), { recursive: true });
         const browser = await tracker.launch('chrome', {
           browserExecutable,
-          chromiumOptions,
           logLevel: 'error',
         });
         try {
@@ -226,7 +221,6 @@ try {
             v,
             browser,
             browserExecutable,
-            chromiumOptions,
             conc,
             onFrame: () => progress.onFrame(1),
           });

@@ -15,7 +15,7 @@ export const meta: Meta<'field2d'> = {
     rules: [
       'Scalar mode requires `expr` in `x, y` and allows `slice`, `gradient`, `path`, `extrema` overlays. Vector mode requires `fx`, `fy` in `x, y` and allows `jacobian`, `divergence`, `curl`, `line-integral`, `flux` overlays.',
       'Overlays appear when their `label` is spoken; list them in spoken order with a keyword from each label (or add `cues`).',
-      '`focus` names overlay `id`s (dims other overlays). No `continues`, no 3D, drawn left to right.',
+      '`focus` names overlay `id`s (dims other overlays). No `continues`, drawn left to right.',
     ],
   },
   lint: (v, ctx) => {

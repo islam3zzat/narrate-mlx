@@ -27,25 +27,24 @@ assert.equal(propKey('class'), 'class');
 assert.equal(propKey('linked-plot'), "'linked-plot'");
 checks++;
 
-const makeVisualStub = (dir: string, slug: string, opts: {has2D?: boolean; has3D?: boolean} = {has2D: true}) => {
+const makeVisualStub = (dir: string, slug: string, opts: {has2D?: boolean} = {has2D: true}) => {
   const vdir = path.join(dir, slug);
   fs.mkdirSync(vdir, {recursive: true});
-  fs.writeFileSync(path.join(vdir, 'capabilities.ts'), "export const capabilities = {modes: ['2d'], continues: false, focus: false, rtl: 'yes'} as const;\n");
+  fs.writeFileSync(path.join(vdir, 'capabilities.ts'), "export const capabilities = {continues: false, focus: false, rtl: 'yes'} as const;\n");
   fs.writeFileSync(path.join(vdir, 'schema.ts'), "import {z} from 'zod';\nexport const schema = z.strictObject({type: z.literal('" + slug + "')});\n");
   fs.writeFileSync(path.join(vdir, 'semantics.ts'), 'export const describe = () => ({slots: [], carried: []});\n');
   fs.writeFileSync(path.join(vdir, 'meta.ts'), 'export const meta = {};\n');
   fs.writeFileSync(path.join(vdir, 'catalog.ts'), 'export const catalog = {};\n');
   if (opts.has2D !== false) fs.writeFileSync(path.join(vdir, 'View2D.tsx'), 'export const View2D = () => null;\n');
-  if (opts.has3D) fs.writeFileSync(path.join(vdir, 'View3D.tsx'), 'export const View3D = () => null;\n');
 };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-visuals-test-'));
 try {
-  // 3. Temp fixture: reserved slug in order.json + brand-new unlisted 2D visual
+  // 3. Temp fixture: reserved slug in order.json + brand-new unlisted visual
   const fixture = path.join(tmp, 'ok');
   fs.mkdirSync(fixture, {recursive: true});
-  makeVisualStub(fixture, 'class', {has2D: true, has3D: true});
-  makeVisualStub(fixture, 'my-algo', {has2D: true, has3D: false});
+  makeVisualStub(fixture, 'class');
+  makeVisualStub(fixture, 'my-algo');
   fs.writeFileSync(
     path.join(fixture, 'order.json'),
     JSON.stringify({registry: ['class'], schema: ['class'], docs: ['class'], eager2d: ['class']}),
@@ -64,10 +63,10 @@ try {
   assert.match(gen['registry.ts'], /'my-algo': \{schema: SCHEMAS\['my-algo'\], semantics: myAlgoSem, meta: myAlgoMeta\},/);
   assert.match(gen['registry.ts'], /export const DOCS_ORDER = \['class', 'my-algo'\] as const/);
 
-  // Built-in in eager2d stays eager; unlisted new 2D visual defaults to lazyView
+  // Built-in in eager2d stays eager; unlisted new visual defaults to lazyView
   assert.match(gen['views.tsx'], /import \{View2D as Class2D\} from '\.\/class\/View2D';/);
   assert.match(gen['views.tsx'], /const MyAlgo2D = lazyView<View2DProps<'my-algo'>>\(\(\) => import\('\.\/my-algo\/View2D'\)/);
-  assert.match(gen['views.tsx'], /'my-algo': \{View2D: MyAlgo2D, View3D: null\},/);
+  assert.match(gen['views.tsx'], /'my-algo': MyAlgo2D,/);
   assert.match(gen['catalog.ts'], /'my-algo': myAlgo,/);
 
   // a folder with board.ts joins the whiteboard dispatch and WHITEBOARD_DRAWN_TYPES; one without does not
@@ -111,11 +110,11 @@ try {
   assert.throws(() => discoverVisuals(missingFile), /missing required file\(s\): catalog\.ts/);
   checks++;
 
-  // 6. Missing both View2D and View3D throws descriptive error
+  // 6. Missing View2D throws descriptive error
   const noViews = path.join(tmp, 'noviews');
   fs.mkdirSync(noViews, {recursive: true});
-  makeVisualStub(noViews, 'gamma', {has2D: false, has3D: false});
-  assert.throws(() => discoverVisuals(noViews), /must provide at least View2D\.tsx or View3D\.tsx/);
+  makeVisualStub(noViews, 'gamma', {has2D: false});
+  assert.throws(() => discoverVisuals(noViews), /must provide View2D\.tsx/);
   checks++;
 } finally {
   fs.rmSync(tmp, {recursive: true, force: true});

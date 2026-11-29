@@ -1,4 +1,4 @@
-// Styles: audience/purpose profiles (<name>.json + <name>.md). Pure leaf (no fs, React, remotion or three):
+// Styles: audience/purpose profiles (<name>.json + <name>.md). Pure leaf (no fs, React or remotion):
 // the schema of a style definition, the fact kinds a ledger uses, and the name format a script's `style` may take.
 // Style definitions are discovered dynamically from <workdir>/styles/, ~/.config/explainer-video/styles/, and styles/.
 import {z} from 'zod';

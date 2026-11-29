@@ -4,9 +4,9 @@ import path from 'node:path';
 import {computeFrameSchedule, sceneActiveIntervals} from '../../src/frame-schedule';
 import type {Scene, VideoData} from '../../src/types';
 
-// 1. Purity check: frame-schedule.ts must not import react, remotion, or three.
+// 1. Purity check: frame-schedule.ts must not import react or remotion.
 const src = fs.readFileSync(path.resolve(process.cwd(), 'src/frame-schedule.ts'), 'utf8');
-assert.ok(!/from\s+['"](react|remotion|three|@remotion)/.test(src), 'frame-schedule.ts must remain pure');
+assert.ok(!/from\s+['"](react|remotion|@remotion)/.test(src), 'frame-schedule.ts must remain pure');
 
 const makeScene = (id: string, visual: Scene['visual'], overrides: Partial<Scene> = {}): Scene => ({
   id,
@@ -18,22 +18,6 @@ const makeScene = (id: string, visual: Scene['visual'], overrides: Partial<Scene
   leadFrames: 11,
   ...overrides,
 });
-
-// 2. 3D mode is always continuous (camera drifts every frame).
-{
-  const video: VideoData = {
-    id: 'v3d',
-    title: '3D',
-    fps: 30,
-    totalFrames: 150,
-    mode: '3d',
-    scenes: [makeScene('s01', {type: 'title', kicker: 'K', headline: 'H', sub: 'S'})],
-  };
-  const sched = computeFrameSchedule(video);
-  assert.equal(sched.uniqueFrames, 150);
-  assert.equal(sched.runs.length, 150);
-  assert.ok(sched.runs.every((r) => r.count === 1));
-}
 
 // 2b. The whiteboard layout is never deduplicated: stroke timing needs browser text measurement, so no frame is provably static.
 {
@@ -50,12 +34,12 @@ const makeScene = (id: string, visual: Scene['visual'], overrides: Partial<Scene
   assert.ok(sched.runs.every((r) => r.count === 1));
 }
 
-// 2c. No `layout` in the data means automatic: a plain English 2D video is drawn on the board (no dedup), but chapters, continued
-// diagrams or an explicit "slides" keep the slide schedule.
+// 2c. No `layout` in the data defaults to slides (deduplicated); explicit `whiteboard` disables dedup.
 {
   const base = {id: 'va', title: 'A', fps: 30, totalFrames: 150, scenes: [makeScene('s01', {type: 'title', kicker: 'K', headline: 'H', sub: 'S'})]};
-  assert.equal(computeFrameSchedule(base as VideoData).uniqueFrames, 150, 'automatic layout = board = every frame rendered');
+  assert.ok(computeFrameSchedule(base as VideoData).uniqueFrames < 150, 'default layout = slides = dedups static holds');
   assert.ok(computeFrameSchedule({...base, layout: 'slides'} as VideoData).uniqueFrames < 150, 'explicit slides dedups static holds');
+  assert.equal(computeFrameSchedule({...base, layout: 'whiteboard'} as VideoData).uniqueFrames, 150, 'explicit whiteboard renders every frame');
   assert.ok(computeFrameSchedule({...base, language: 'ar', dir: 'rtl'} as VideoData).uniqueFrames < 150, 'Arabic is slides');
 }
 

@@ -1,6 +1,7 @@
 {
   "title": "Gate every request (board)",
   "style": "podcast",
+  "layout": "whiteboard",
   "speakers": {
     "a": {
       "name": "Dana",

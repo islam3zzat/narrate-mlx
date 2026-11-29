@@ -9,7 +9,7 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     env:
-      NARRATE_FEATURES: "3d svg"
+      NARRATE_FEATURES: "svg"
     steps:
       - uses: actions/checkout@v4
 

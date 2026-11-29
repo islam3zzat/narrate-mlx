@@ -1,4 +1,4 @@
-// Pure frame-activity schedule for 2D video deduplication (no React, remotion, or three).
+// Pure frame-activity schedule for video deduplication (no React or remotion).
 // Identifies contiguous static holds so the browser renders every unique frame once at FPS = 30
 // and FFmpeg repeats identical JPEG bytes for provably unchanged frames.
 import constants from './constants.json';
@@ -34,7 +34,7 @@ const captionChangeFrames = (scene: Scene, audioFrames: number): number[] => {
 };
 
 /**
- * Scene-local inclusive [start, end] active frame intervals for a 2D scene, or `'continuous'`
+ * Scene-local inclusive [start, end] active frame intervals for a scene, or `'continuous'`
  * if any part can animate on arbitrary frames (travelling dots, particles, or unverified views).
  */
 export const sceneActiveIntervals = (
@@ -136,9 +136,9 @@ export const computeFrameSchedule = (video: VideoData): FrameSchedule => {
   const total = Math.max(0, Math.floor(video.totalFrames));
   if (total === 0) return {totalFrames: 0, uniqueFrames: 0, runs: []};
 
-  // The whiteboard layout draws strokes on arbitrary frames. Their start and end frames come from path lengths, which
-  // come from browser text measurement (canvas measureText), so this pure schedule cannot prove any frame static: no dedup.
-  if (video.mode === '3d' || resolveLayout(video, video.layout) === 'whiteboard') {
+  // Explicit whiteboard layout draws strokes on arbitrary frames; their timing comes from browser text measurement, so
+  // this pure schedule cannot prove any frame static: no dedup. Default (`slides`) deduplicates static holds.
+  if (resolveLayout(video, video.layout) === 'whiteboard') {
     const runs: FrameRun[] = Array.from({length: total}, (_, frame) => ({frame, count: 1}));
     return {totalFrames: total, uniqueFrames: total, runs};
   }

@@ -128,22 +128,13 @@ def sync_svgs(workdir: Path, vid: str, results: dict) -> None:
         atomic_write_text(p, json.dumps(data, indent=2, ensure_ascii=False))
 
 
-def sync_mode(workdir: Path, vid: str, script: dict) -> dict:
-    """Write the script's current mode into the timing data (only `audio` writes that file, so switching a script to or
-    from 3D would otherwise render the old mode, with the old --gl and tab count). Returns the data."""
+def sync_presentation(workdir: Path, vid: str, script: dict) -> dict:
+    """Sync the script's current theme and layout into the timing data (only `audio` writes that file). Returns the data."""
     p = workdir / "public/data" / f"{vid}.json"
     data = read_data(workdir, vid)
-    mode = script.get("mode") or "2d"
     theme = script.get("theme")
     want_theme = theme if theme and theme != "cel-sky" else None
     changed = False
-    if data.get("mode") != mode:
-        # the rules differ per mode (layers3d needs 3d, continues is not allowed in 3d): validate before switching
-        problems = validate_all([(vid, script)])
-        if problems:
-            die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
-        data["mode"] = mode
-        changed = True
     if data.get("theme") != want_theme:
         if want_theme is None:
             data.pop("theme", None)
@@ -151,6 +142,9 @@ def sync_mode(workdir: Path, vid: str, script: dict) -> dict:
             data["theme"] = want_theme
         changed = True
     if data.get("layout") != script.get("layout"):
+        problems = validate_all([(vid, script)])
+        if problems:
+            die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
         if script.get("layout"):
             data["layout"] = script["layout"]
         else:
@@ -159,11 +153,6 @@ def sync_mode(workdir: Path, vid: str, script: dict) -> dict:
     if changed:
         atomic_write_text(p, json.dumps(data, indent=1, ensure_ascii=False))
     return data
-
-
-def gl_args(data: dict) -> list[str]:
-    """3D videos need WebGL in headless Chrome: ANGLE (Metal) by default, $EXPLAINER_GL overrides."""
-    return [f"--gl={os.environ.get('EXPLAINER_GL', 'angle')}"] if data.get("mode") == "3d" else []
 
 
 def is_headless_shell(exe: str | None) -> bool:
@@ -196,16 +185,11 @@ def resolve_encode_opts(draft: bool = False) -> tuple[float, str]:
     return 1.0, preset
 
 
-def render_plan(mode: str, total_frames: int, browser: str | None, cpus: int | None = None) -> tuple[int, int]:
-    """Return (num_browsers, concurrency_per_browser) tuned for browser mode and 2D vs 3D."""
+def render_plan(total_frames: int, browser: str | None, cpus: int | None = None) -> tuple[int, int]:
+    """Return (num_browsers, concurrency_per_browser) tuned for browser mode."""
     ncpu = max(2, cpus or os.cpu_count() or 4)
     headless = is_headless_shell(browser)
-    if mode == "3d":
-        if headless:
-            browsers, conc = (1, min(4, ncpu)) if total_frames < 600 else (2, 2)
-        else:
-            browsers, conc = min(4, max(1, (total_frames + 119) // 120)), 1
-    elif headless:
+    if headless:
         if total_frames < 240:
             browsers, conc = 1, min(5, max(2, ncpu // 2))
         else:
@@ -224,8 +208,6 @@ def render_plan(mode: str, total_frames: int, browser: str | None, cpus: int | N
         conc = env_c
     browsers = max(1, min(browsers, max(1, total_frames)))
     conc = max(1, min(conc, ncpu))
-    if mode == "3d" and env_b is None and env_c is None and browsers * conc > 4:
-        conc = max(1, 4 // browsers)
     return browsers, conc
 
 
@@ -252,9 +234,7 @@ def compute_run_chunks(runs: list[dict], num_browsers: int) -> list[list[dict]]:
 
 
 def schedule_for(data: dict) -> dict | None:
-    """Return deduplicated frame schedule for eligible 2D videos, or None to render every frame."""
-    if data.get("mode") == "3d":
-        return None
+    """Return deduplicated frame schedule for eligible videos, or None to render every frame."""
     if os.environ.get("EXPLAINER_DEDUP", "1").strip().lower() in ("0", "false", "no"):
         return None
     sched = json.loads(run_cli(["schedule"], json.dumps(data)))
@@ -444,8 +424,7 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
             read_data(workdir, vid)          # a clear "run audio first" instead of a traceback
             sync_svgs(workdir, vid, diagrams)
             sync_figures(workdir, vid, figures)
-            data = sync_mode(workdir, vid, script)
-            mode = data.get("mode") or "2d"
+            data = sync_presentation(workdir, vid, script)
             total_frames = int(data["totalFrames"])
             fps = int(data.get("fps") or FPS)
             sched = schedule_for(data)
@@ -455,7 +434,7 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
             if sched is not None:
                 runs = sched["runs"]
                 unique = int(sched["uniqueFrames"])
-                browsers, conc = render_plan(mode, unique, exe)
+                browsers, conc = render_plan(unique, exe)
                 run_slices = compute_run_chunks(runs, browsers)
                 chunk_paths = [vid_dir / f"chunk-{i}.ts" for i in range(len(run_slices))]
                 saved_pct = 100.0 * (1.0 - unique / max(1, total_frames))
@@ -465,7 +444,7 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
                     for s, p in zip(run_slices, chunk_paths)
                 ]
             else:
-                browsers, conc = render_plan(mode, total_frames, exe)
+                browsers, conc = render_plan(total_frames, exe)
                 ranges = compute_chunks(total_frames, browsers)
                 chunk_paths = [vid_dir / f"chunk-{i}.ts" for i in range(len(ranges))]
                 chunks_cfg = [
@@ -475,7 +454,6 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
             worker_videos.append({
                 "vid": vid,
                 "fps": fps,
-                "gl": os.environ.get("EXPLAINER_GL", "angle") if mode == "3d" else None,
                 "concurrency": conc,
                 "scale": scale,
                 "x264Preset": preset,
@@ -510,7 +488,7 @@ def prepare_still(workdir: Path, vid: str) -> dict:
         die("script errors:\n  " + "\n  ".join(fig_errs), code="script_invalid")
     sync_svgs(workdir, vid, diagrams)
     sync_figures(workdir, vid, figures)
-    return sync_mode(workdir, vid, scripts[0][1])
+    return sync_presentation(workdir, vid, scripts[0][1])
 
 
 @contextmanager
@@ -542,7 +520,7 @@ def bundle_once(workdir: Path, quiet: bool = False):
 def still_frame(workdir: Path, vid: str, data: dict, frame: int, bundle: Path | None = None, quiet: bool = False) -> Path:
     out = workdir / "out/stills" / f"{vid}-{frame}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    remotion(["still", str(out)], workdir, vid, [f"--frame={frame}", *gl_args(data), *browser_args()],
+    remotion(["still", str(out)], workdir, vid, [f"--frame={frame}", *browser_args()],
              entry=str(bundle) if bundle else "src/index.ts", quiet=quiet)
     return out
 
@@ -622,12 +600,9 @@ def cmd_review(workdir: Path, vid: str) -> None:
     frames = []
     for sc, s in scene_starts(data):
         frames += [s + sc["leadFrames"] + 25, s + sc["leadFrames"] + int(sc["durationSec"] * FPS / 2), s + sc["frames"] - 22]
-    is3d = data.get("mode") == "3d"
-    gl = os.environ.get("EXPLAINER_GL", "angle") if is3d else None
-    conc = 2 if is3d else max(1, min(4, (os.cpu_count() or 4) // 2))
+    conc = max(1, min(4, (os.cpu_count() or 4) // 2))
     render_stills_worker(workdir, [{
         "vid": vid,
-        "gl": gl,
         "concurrency": conc,
         "frames": [{"frame": f, "output": str(workdir / "out/stills" / f"{vid}-{f}.png")} for f in frames],
     }], quiet=True)
@@ -644,7 +619,7 @@ def cmd_review(workdir: Path, vid: str) -> None:
 
 def cmd_verify(workdir: Path, vid: str, min_db: float = 30.0) -> None:
     """Compares a late frame of every scene in the rendered video with a still of the same frame. Some bugs only show in
-    a full render, where frames are drawn in order (3D materials, font loading), never in stills. H.264 alone costs
+    a full render, where frames are drawn in order (font loading, animation state), never in stills. H.264 alone costs
     about 33-37 dB, so a scene far below that was drawn differently."""
     # Never run this alongside TTS or a render (GPU/Chrome).
     video = workdir / "out" / f"{vid}.mp4"
@@ -688,10 +663,8 @@ def _verify_scenes(workdir: Path, vid: str, data: dict, video: Path, min_db: flo
         for _, f in targets:
             still_frame(workdir, vid, data, f, bundle)
     elif targets:
-        gl = os.environ.get("EXPLAINER_GL", "angle") if data.get("mode") == "3d" else None
         render_stills_worker(workdir, [{
             "vid": vid,
-            "gl": gl,
             "concurrency": 1,
             "frames": [{"frame": f, "output": str(workdir / "out/stills" / f"{vid}-{f}.png")} for _, f in targets],
         }], quiet=True)

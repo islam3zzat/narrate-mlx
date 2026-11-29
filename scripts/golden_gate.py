@@ -106,11 +106,9 @@ def cmd_args(kind, types, videos):
 
 
 def needs_verify_seq(files: list[str]) -> bool:
-    """True when edits touch sequential-render-sensitive 3D/chrome/SVG rendering paths."""
+    """True when edits touch sequential-render-sensitive chrome/SVG rendering paths."""
     for f in files:
-        if f.startswith((f"{EV}src/three/", f"{EV}src/visuals/svg/")) or f == f"{EV}src/SceneChrome.tsx":
-            return True
-        if f.startswith(f"{EV}src/visuals/") and f.endswith("/View3D.tsx"):
+        if f.startswith(f"{EV}src/visuals/svg/") or f == f"{EV}src/SceneChrome.tsx":
             return True
     return False
 

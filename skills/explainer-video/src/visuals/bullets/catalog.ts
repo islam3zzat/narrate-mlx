@@ -17,21 +17,4 @@ export const catalog: CatalogEntry<'bullets'> = {
       ],
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Mode',
-      mode: '3d',
-      narration: 'Latency stays flat, throughput doubles, and quality matches dense training.',
-      visual: {
-        type: 'bullets',
-        heading: 'Measured Production Impact',
-        items: [
-          'Flat tail latency under load',
-          'Twice the token throughput',
-          'Dense parity on reasoning tasks',
-        ],
-      },
-    },
-  ],
 };

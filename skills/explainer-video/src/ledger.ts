@@ -1,6 +1,6 @@
 // The fact ledger: what a source (transcript, notes, logs) said, one claim per fact, so a style can require that a video
 // covers it. ONE ledger per workdir (<workdir>/ledger.json); coverage counts the scenes of every video in the workdir.
-// Pure (no fs, React, remotion or three): explainer.py reads the files and passes the text in; cli.ts validate calls ledgerIssues.
+// Pure (no fs, React or remotion): explainer.py reads the files and passes the text in; cli.ts validate calls ledgerIssues.
 import {z} from 'zod';
 import {FACT_KINDS, type FactKind, type StyleDef} from './styles';
 

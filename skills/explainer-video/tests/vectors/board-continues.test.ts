@@ -24,7 +24,8 @@ const vid = (scenes: ReturnType<typeof sc>[]) => ({language: 'en', mode: '2d', s
 for (const t of BOARD_CONTINUES_TYPES) {
   const v = vid([sc(t), sc(t, {continues: true})]);
   assert.deepEqual(whiteboardBlockers(v), [], `${t}: continues no longer blocks the board`);
-  assert.equal(resolveLayout(v), 'whiteboard');
+  assert.equal(resolveLayout(v), 'slides');
+  assert.equal(resolveLayout(v, 'whiteboard'), 'whiteboard');
 }
 for (const t of ['table', 'graph', 'callout', 'compare']) {
   const b = whiteboardBlockers(vid([sc(t), sc(t, {continues: true})]));
@@ -39,12 +40,13 @@ assert.equal(whiteboardBlockers(vid([sc('bullets'), sc('bullets', {continues: tr
 const script = (scenes: unknown[], over: Record<string, unknown> = {}) => ({title: 'T', scenes, ...over});
 const bul = (items: string[], id: string, over: Record<string, unknown> = {}) => ({id, narration: 'Some narration here.', visual: {type: 'bullets', heading: 'H', items}, ...over});
 const issues = (x: unknown) => { const r = ScriptSchema.safeParse(x); return r.success ? [] : r.error.issues.map((i) => i.message); };
-assert.deepEqual(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})])), [], 'a growing list continues on the board');
-assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})], {layout: 'slides'})).some((m) => /needs the whiteboard layout/.test(m)), 'slides cannot continue a list');
-assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['x', 'y'], 's2', {continues: true})])).some((m) => /shares no leading items/.test(m)), 'nothing carried');
-assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['b', 'a'], 's2', {continues: true})])).some((m) => /shares no leading items/.test(m)), 'only a leading run carries');
-assert.ok(issues(script([{id: 's0', narration: 'n', visual: {type: 'callout', heading: 'H', big: 'b', text: 't'}}, bul(['a'], 's1', {continues: true})])).some((m) => /needs the same type/.test(m)));
-assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})], {language: 'ar'})).length > 0, 'Arabic cannot use the board, so cannot continue a list');
+assert.deepEqual(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})], {layout: 'whiteboard'})), [], 'a growing list continues on the board');
+assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})])).some((m) => /needs "layout": "whiteboard"/.test(m)), 'default slides cannot continue a list');
+assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})], {layout: 'slides'})).some((m) => /needs "layout": "whiteboard"/.test(m)), 'explicit slides cannot continue a list');
+assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['x', 'y'], 's2', {continues: true})], {layout: 'whiteboard'})).some((m) => /shares no leading items/.test(m)), 'nothing carried');
+assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['b', 'a'], 's2', {continues: true})], {layout: 'whiteboard'})).some((m) => /shares no leading items/.test(m)), 'only a leading run carries');
+assert.ok(issues(script([{id: 's0', narration: 'n', visual: {type: 'callout', heading: 'H', big: 'b', text: 't'}}, bul(['a'], 's1', {continues: true})], {layout: 'whiteboard'})).some((m) => /needs the same type/.test(m)));
+assert.ok(issues(script([bul(['a', 'b'], 's1'), bul(['a', 'b', 'c'], 's2', {continues: true})], {language: 'ar', layout: 'whiteboard'})).length > 0, 'Arabic cannot use the board, so cannot continue a list');
 assert.ok(issues(script([{id: 's1', narration: 'n', visual: {type: 'callout', heading: 'H', big: 'b', text: 't'}}, {id: 's2', narration: 'n', continues: true, visual: {type: 'callout', heading: 'H', big: 'b', text: 't'}}])).some((m) => /continues works on/.test(m)), 'other types still reject continues');
 
 // ---- carry semantics (leading identical run) ----

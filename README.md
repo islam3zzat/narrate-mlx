@@ -4,36 +4,22 @@ Three [Claude Code](https://claude.com/claude-code) skills that run entirely on 
 
 - **`/speak`** reads text aloud with natural local text-to-speech, in English or Modern Standard Arabic. A better replacement for macOS `say`. Long text opens a read-along window with the spoken word highlighted.
 - **`/fix-pronunciation`** teaches the explainer voice how to say a word (PKCE is "pixie") and remembers it for every future video.
-- **`/explainer-video`** turns a topic, notes or a document into a narrated MP4 with animated diagram scenes, in 2D or 3D, in English or Arabic. It writes the script, generates the voiceover with `speak`, and renders with [Remotion](https://www.remotion.dev/).
+- **`/explainer-video`** turns a topic, notes or a document into a narrated MP4 with animated diagram scenes, in English or Arabic. It writes the script, generates the voiceover with `speak`, and renders with [Remotion](https://www.remotion.dev/).
 
 The repo is self-contained: `explainer-video` finds `speak` next to it, so there is nothing else to clone or configure.
 
 ## See it in action
 
-All four demos were made with `/explainer-video` in the default **`cel-sky`** theme, with Kokoro-82M voiceover on Apple Silicon and Remotion 4.0.290:
+Both demos were made with `/explainer-video` in the default **`cel-sky`** theme, with Kokoro-82M voiceover on Apple Silicon and Remotion 4.0.290:
 
-| Demo | Mode | Length | Video |
-|---|---|---|---|
-| **All visuals (2D)** — 16 of the 2D visual types | 2D | 1 min 57 s | [all-visuals-2d.mp4](docs/video/all-visuals-2d.mp4) |
-| **All visuals (3D)** — 13 of the 3D visual types | 3D | 1 min 30 s | [all-visuals-3d.mp4](docs/video/all-visuals-3d.mp4) |
-| **Architectural overview (2D)** — how `narrate-mlx` works | 2D | 1 min 09 s | [arch-overview-2d.mp4](docs/video/arch-overview-2d.mp4) |
-| **Architectural overview (3D)** — exact same script in 3D | 3D | 1 min 09 s | [arch-overview-3d.mp4](docs/video/arch-overview-3d.mp4) |
+| Demo | Length | Video |
+|---|---|---|
+| **All visuals** — 16 of the visual types | 1 min 57 s | [all-visuals-2d.mp4](docs/video/all-visuals-2d.mp4) |
+| **Architectural overview** — how `narrate-mlx` works | 1 min 09 s | [arch-overview-2d.mp4](docs/video/arch-overview-2d.mp4) |
 
-
-
-
-
-
-
-
-
-| All visuals (2D) | All visuals (3D) |
+| All visuals | Architectural overview |
 |---|---|
-| https://github.com/user-attachments/assets/c5f12f52-8d4f-49ac-959d-280b1cd84318 | https://github.com/user-attachments/assets/ca9ae45e-889a-48eb-b480-80c552d95e0a |
-
-| Architectural overview (2D) | Architectural overview (3D) |
-|---|---|
-| https://github.com/user-attachments/assets/fa569e99-928f-4610-bbea-281de6da7488 |  https://github.com/user-attachments/assets/483a5f1b-c8e5-4905-ae12-55cde0830c73 |
+| https://github.com/user-attachments/assets/c5f12f52-8d4f-49ac-959d-280b1cd84318 | https://github.com/user-attachments/assets/fa569e99-928f-4610-bbea-281de6da7488 |
 
 Scripts, transcripts and rebuild steps are in [`docs/video/`](docs/video/).
 
@@ -111,7 +97,7 @@ A script is plain JSON: one narration line and one visual per scene.
 ]}
 ```
 
-Visual types: `title`, `bullets`, `compare`, `steps`, `flow`, `fanout`, `table`, `callout`, `timeline`, `code`, `stat`, `plot2d`, `linked-plot`, `cancellation-grid`, `field2d`, `chart`, `ablation`, `matrix`, `equation`, `figure`, `array-algo`, `graph-algo`, `surface3d` (`3d`), `layers3d` (`3d`), `svg` (behind the `svg` flag), and diagrams: `graph` (boxes and arrows), `class` (UML), `sequence`, and `mermaid` for everything else (state, ER, gantt, timeline, mindmap, pie, flowcharts that loop). See [`skills/explainer-video/SKILL.md`](skills/explainer-video/SKILL.md) for the fields each takes and the narration guidelines, and [`templates/example.json`](skills/explainer-video/templates/example.json) for a full example.
+Visual types: `title`, `bullets`, `compare`, `steps`, `flow`, `fanout`, `table`, `callout`, `timeline`, `code`, `stat`, `plot2d`, `linked-plot`, `cancellation-grid`, `field2d`, `chart`, `ablation`, `matrix`, `equation`, `figure`, `array-algo`, `graph-algo`, `svg` (behind the `svg` flag), and diagrams: `graph` (boxes and arrows), `class` (UML), `sequence`, and `mermaid` for everything else (state, ER, gantt, timeline, mindmap, pie, flowcharts that loop). See [`skills/explainer-video/SKILL.md`](skills/explainer-video/SKILL.md) for the fields each takes and the narration guidelines, and [`templates/example.json`](skills/explainer-video/templates/example.json) for a full example.
 
 ### Diagrams that follow the narration
 
@@ -120,17 +106,13 @@ Visual types: `title`, `bullets`, `compare`, `steps`, `flow`, `fanout`, `table`,
 - **`continues`:** carries the previous scene's diagram across the cut. Shared parts glide to their new places and only new ones are revealed, for a story that grows a structure step by step.
 - **Mermaid `build`:** `"build": true` builds up any mermaid diagram as it is narrated. Nodes pop in, arrows draw themselves in, gantt bars grow, and pie slices and timeline events appear in turn. Only turn `build` on when the narration walks every part in order with time left to read the full diagram; otherwise omit it so the whole graph stays visible from frame 0. `focus` works on it too.
 
-### 3D mode
-
-Set `"mode": "3d"` in the script to draw every scene in 3D. Depth carries meaning rather than decoration: steps become a staircase, a graph stands on terraces by rank, a sequence runs into depth over time, and `layers3d` (3D only) stacks an architecture or protocol stack. A 2-minute 3D video renders in about 4 minutes.
-
 ### Layout & Themes
 
-By default, 2D English scripts draw on a **hand-drawn whiteboard** (strokes, underlines, and check marks timed to the narration on textured paper). Set `"layout": "slides"` at the top of a script for the slide look (title bar, scene counter, boxed captions, and slide transitions) — scripts using 3D, Arabic, `chapter` cards, or `continues` on `graph`/`sequence`/`class` also fall back to slides automatically.
+By default, videos render in the **`slides` layout** with the **`cel-sky` theme** (title bar, scene counter, boxed captions, and slide transitions). Set `"layout": "whiteboard"` at the top of an English script to opt into the **hand-drawn whiteboard** (strokes, underlines, and check marks timed to the narration on textured paper; no `chapter` cards).
 
-Set `"theme"` at the top of a script to switch slide/diagram palettes (works in both 2D and 3D modes, including custom `svg` scenes):
+Set `"theme"` at the top of a script to switch slide/diagram palettes (including custom `svg` scenes):
 
-- **`cel-sky`** *(default)* — 2.5D cel-shaded sky theme: cel-painted sky gradient with diagonal sunlight shafts and subtle receding horizon grid, three-tone directional cel shading on 3D blocks, dark indigo ink outlines and shadows, skewed top bar badges, and a dark indigo caption bar. Used automatically when `"theme"` is omitted.
+- **`cel-sky`** *(default)* — 2.5D cel-shaded sky theme: cel-painted sky gradient with diagonal sunlight shafts and subtle receding horizon grid, dark indigo ink outlines and shadows, skewed top bar badges, and a dark indigo caption bar. Used automatically when `"theme"` is omitted.
 - **`paper`** — the original flat neo-brutalist theme: dotted paper background, pure black 4px borders, hard offset shadows, and yellow/pink/green accents (`"theme": "paper"`).
 
 ### Arabic videos
@@ -252,18 +234,17 @@ MCP=code make install                           # register Claude Code only (pri
 MCP=none make install                           # skip MCP registration (or NARRATE_FEATURES=-mcp)
 FORCE=1 make install                            # replace links/MCP entries that point somewhere else
 SMOKE=1 make doctor                             # also generate a short test speech
-NARRATE_FEATURES="arabic,3d" make setup         # feature flags (default on: transcripts, mcp; see below)
+NARRATE_FEATURES="arabic,svg" make setup        # feature flags (default on: transcripts, mcp; see below)
 ```
 
 ### Feature flags
 
-`NARRATE_FEATURES` is a comma-separated list; everything not listed is off, except the flags marked default-on below, which a `-name` entry switches off (`--features=-transcripts` or `NARRATE_FEATURES=-mcp`; write the `=`, because a bare `-transcripts` looks like an option to the parser). For a single task, pass `--features svg,3d` to any `explainer.py` command or to the skill (`/explainer-video <topic> --features svg`). `explainer.py features` lists the flags and which are on.
+`NARRATE_FEATURES` is a comma-separated list; everything not listed is off, except the flags marked default-on below, which a `-name` entry switches off (`--features=-transcripts` or `NARRATE_FEATURES=-mcp`; write the `=`, because a bare `-transcripts` looks like an option to the parser). For a single task, pass `--features svg` to any `explainer.py` command or to the skill (`/explainer-video <topic> --features svg`). `explainer.py features` lists the flags and which are on.
 
 | Flag | Off means |
 |---|---|
 | `arabic` | `make setup` skips the SILMA environment and `make doctor` skips its checks. |
-| `3d` | `explainer.py check/render/all` reject scripts with `"mode": "3d"`. |
-| `svg` | `explainer.py check/render/all` reject scripts with an `svg` visual (a drawing written as strict SVG, revealed part by part; 2D only). |
+| `svg` | `explainer.py check/render/all` reject scripts with an `svg` visual (a drawing written as strict SVG, revealed part by part). |
 | `transcripts` (default on) | `explainer.py transcript` refuses to run. On means: `explainer.py transcript meeting.vtt [--out FILE] [--force]` turns a WebVTT, SRT, Zoom or plain-text transcript (5 MB, UTF-8) into `[HH:MM:SS] Speaker: text` lines for a fact ledger's source. |
 | `mcp` (default on) | `make install` skips MCP client registration and `make doctor` skips Claude Code/Desktop registration checks (the `narrate-mcp` env probe still runs). |
 

@@ -1,6 +1,7 @@
 {
   "title": "Gate every request (sample: replace with your topic)",
   "style": "podcast",
+  "layout": "whiteboard",
   "speakers": {
     "a": {
       "name": "Dana",

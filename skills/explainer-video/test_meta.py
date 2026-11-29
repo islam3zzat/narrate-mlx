@@ -60,35 +60,33 @@ class MetaTests(unittest.TestCase):
         self.assertTrue(out["w"]["errors"][0].startswith("w: scenes: "), out["w"]["errors"])
 
     def test_capabilities_are_the_single_source(self):
-        """DIAGRAM_TYPES and THREE_D_TYPES are derived from meta.capabilities; focus-with-ids and continues go together."""
+        """DIAGRAM_TYPES is derived from meta.capabilities; focus-with-ids and continues go together."""
         code = """
 import {REGISTRY} from './src/visuals/registry';
-import {DIAGRAM_TYPES, THREE_D_TYPES} from './src/schema';
+import {DIAGRAM_TYPES} from './src/schema';
 const c: Record<string, any> = {};
 for (const [t, e] of Object.entries(REGISTRY)) c[t] = (e as any).meta.capabilities;
 const ft = Object.keys(REGISTRY).filter(t => !!(REGISTRY as any)[t].meta.focusTargets);
-console.log(JSON.stringify({c, d: DIAGRAM_TYPES, t: THREE_D_TYPES, ft}));"""
+console.log(JSON.stringify({c, d: DIAGRAM_TYPES, ft}));"""
         r = json.loads(tsx(["-e", code]).strip().splitlines()[-1])
         c = r["c"]
         self.assertEqual(sorted(t for t, x in c.items() if x["continues"]), sorted(r["d"]))
         self.assertEqual(sorted(t for t, x in c.items() if x["focus"]), sorted(r["ft"]))
-        self.assertEqual(sorted(t for t, x in c.items() if x["focus"] == "both"), sorted(r["d"]))
-        self.assertEqual(sorted(t for t, x in c.items() if "2d" not in x["modes"]), sorted(r["t"]))
-        self.assertEqual(sorted(r["t"]), ["layers3d", "surface3d"])
-        self.assertEqual(c["mermaid"]["focus"], "2d")
-        self.assertEqual(c["svg"], {"modes": ["2d"], "continues": False, "focus": "2d", "rtl": "warn"})
-        self.assertEqual(c["timeline"], {"modes": ["2d"], "continues": False, "focus": "2d", "rtl": "yes"})
-        self.assertEqual(c["code"], {"modes": ["2d"], "continues": False, "focus": False, "rtl": "yes"})
-        self.assertEqual(c["stat"], {"modes": ["2d"], "continues": False, "focus": "2d", "rtl": "warn"})
-        self.assertEqual(c["plot2d"], {"modes": ["2d"], "continues": False, "focus": "2d", "rtl": "warn"})
-        self.assertEqual(c["linked-plot"], {"modes": ["2d"], "continues": False, "focus": "2d", "rtl": "warn"})
-        self.assertEqual(c["cancellation-grid"], {"modes": ["2d"], "continues": False, "focus": False, "rtl": "warn"})
-        self.assertEqual(c["field2d"], {"modes": ["2d"], "continues": False, "focus": "2d", "rtl": "warn"})
-        self.assertEqual(c["surface3d"], {"modes": ["3d"], "continues": False, "focus": False, "rtl": "warn"})
-        for non_d in ("code", "stat", "plot2d", "linked-plot", "cancellation-grid", "field2d", "surface3d", "svg", "timeline", "array-algo"):
+        self.assertEqual(c["mermaid"]["focus"], True)
+        self.assertEqual(c["svg"], {"continues": False, "focus": True, "rtl": "warn"})
+        self.assertEqual(c["timeline"], {"continues": False, "focus": True, "rtl": "yes"})
+        self.assertEqual(c["code"], {"continues": False, "focus": False, "rtl": "yes"})
+        self.assertEqual(c["stat"], {"continues": False, "focus": True, "rtl": "warn"})
+        self.assertEqual(c["plot2d"], {"continues": False, "focus": True, "rtl": "warn"})
+        self.assertEqual(c["linked-plot"], {"continues": False, "focus": True, "rtl": "warn"})
+        self.assertEqual(c["cancellation-grid"], {"continues": False, "focus": False, "rtl": "warn"})
+        self.assertEqual(c["field2d"], {"continues": False, "focus": True, "rtl": "warn"})
+        for non_d in ("code", "stat", "plot2d", "linked-plot", "cancellation-grid", "field2d", "svg", "timeline", "array-algo"):
             self.assertNotIn(non_d, r["d"])
         self.assertTrue(all(x["rtl"] in ("yes", "warn") for x in c.values()))
-        self.assertTrue({"mermaid", "svg", "stat", "plot2d", "linked-plot", "cancellation-grid", "field2d", "surface3d", "chart", "ablation", "matrix", "equation", "figure", "array-algo"}.issubset({t for t, x in c.items() if x["rtl"] == "warn"}))
+        self.assertTrue({"mermaid", "svg", "stat", "plot2d", "linked-plot", "cancellation-grid", "field2d", "chart", "ablation", "matrix", "equation", "figure", "array-algo"}.issubset({t for t, x in c.items() if x["rtl"] == "warn"}))
+        mode_err = validate({"bad": {**script({"type": "bullets", "heading": "h", "items": ["a"]}), "mode": "3d"}})["bad"]["errors"]
+        self.assertTrue(any("Unrecognized key" in e and "mode" in e for e in mode_err), mode_err)
 
     def test_chapter_rejected_on_continues_and_scene_starts(self):
         import env

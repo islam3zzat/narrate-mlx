@@ -56,8 +56,8 @@ Arguments: `$ARGUMENTS`
 
 ## Invariants Checklist (Enforced by `visual-lint.ts`)
 
-- **Pure/React separation:** Pure `.ts` files must never import `react`, `remotion`, `three`, `*.tsx`, or `src/sdk/{view2d,algo-2d}`.
-- **Deterministic frame rendering:** Take `frame` from props (never `useCurrentFrame()` or `useFrame`); no `Math.random`, `Date.now`, `new Date`, `performance.now`, `Intl`, `toLocaleString`, `setTimeout`, `requestAnimationFrame`, `fetch`, or CSS `transition`/`animation`.
+- **Pure/React separation:** Pure `.ts` files must never import `react`, `remotion`, `*.tsx`, or `src/sdk/{view2d,algo-2d}`.
+- **Deterministic frame rendering:** Take `frame` from props (never `useCurrentFrame()`); no `Math.random`, `Date.now`, `new Date`, `performance.now`, `Intl`, `toLocaleString`, `setTimeout`, `requestAnimationFrame`, `fetch`, or CSS `transition`/`animation`.
 - **Theme tokens only:** Use `useTheme().C` tokens and `mixHex` only — zero raw `#hex`, `rgb()`, or `hsl()` literals; valid `C.<key>` names only.
 - **Safe SVG IDs & fonts:** Always use `useStableId(prefix)` for `<clipPath>` / `<mask>` / `<marker>` / gradient IDs (never static string literals); keep `fontSize <= 150`.
 - **Narration alignment:** Every revealed item/step `label` must match spoken narration via `lintOrderedSlots` in `meta.ts` (`semantics.ts` order = spoken order).

@@ -213,12 +213,12 @@ class FeatureMechanismTests(unittest.TestCase):
     def test_minus_switches_off_and_plus_adds(self):
         self.assertFalse(self.on("-transcripts", "transcripts"))
         self.assertFalse(self.on("-mcp", "mcp"))
-        self.assertTrue(self.on("svg 3d", "svg"))
-        self.assertTrue(self.on("svg 3d", "transcripts"))
-        self.assertTrue(self.on("svg 3d", "mcp"))
+        self.assertTrue(self.on("svg arabic", "svg"))
+        self.assertTrue(self.on("svg arabic", "transcripts"))
+        self.assertTrue(self.on("svg arabic", "mcp"))
         self.assertFalse(self.on("svg,-svg", "svg"))
         self.assertTrue(self.on("-svg,svg", "svg"))
-        self.assertFalse(self.on("-3d", "3d"))   # switching an off-by-default flag off is harmless
+        self.assertFalse(self.on("-arabic", "arabic"))   # switching an off-by-default flag off is harmless
 
     def test_unknown_names_are_errors_including_dash_forms(self):
         for arg in ("nope", "-nope", "-", "svg,--svg"):

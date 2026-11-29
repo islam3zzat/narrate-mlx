@@ -81,7 +81,6 @@ class CodeTests(unittest.TestCase):
             "hl_9": script(visual(highlights=[hl("1", f"w{i}") for i in range(9)])),
             "hl_8": script(visual(highlights=[hl("1", f"w{i}") for i in range(8)])),
             "unknown_field": script(visual(theme="dark")),
-            "mode_3d": script(mode="3d"),
             "focus": script(visual(), scene={"focus": [{"at": "setup", "on": ["x"]}]}),
             "continues": {"title": "t", "scenes": [script()["scenes"][0], {**script()["scenes"][0], "id": "s2", "continues": True}]},
             "lint_none": script(narration="Something else entirely happened here."),
@@ -201,8 +200,7 @@ class CodeTests(unittest.TestCase):
         out = json.loads(tsx(["src/cli.ts", "describe"], json.dumps([{"visual": visual(), "prev": None}])))
         self.assertEqual(out, [{"slots": ["setup", "result"], "carried": [False, False]}])
 
-    def test_two_d_only_no_focus_no_continues(self):
-        self.assertTrue(any('"code" cannot be drawn in "3d" mode' in e for e in self.V["mode_3d"]["errors"]))
+    def test_no_focus_no_continues(self):
         self.assertTrue(any("focus works on" in e for e in self.V["focus"]["errors"]), self.V["focus"]["errors"])
         self.assertTrue(any("continues works on" in e for e in self.V["continues"]["errors"]))
 

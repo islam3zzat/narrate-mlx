@@ -17,7 +17,7 @@ help:
 	@echo "  make golden        record golden audio + stills from tests/corpus"
 	@echo "  make golden-type   compare stills for one visual type (T=<type>)"
 	@echo "  make install-hooks install repo-managed git hooks (pre-commit / pre-push)"
-	@echo "  make verify-seq    sequential 2D + 3D MP4 regression check (svg + surface3d)"
+	@echo "  make verify-seq    sequential MP4 regression check (svg)"
 	@echo "  make flicker       render svg corpus videos and check for frame flicker"
 	@echo
 	@echo "  SKILL_DIRS=\"dir1 dir2\" make install   link into other directories (e.g. ~/.codex/skills)"
@@ -27,7 +27,7 @@ help:
 	@echo "  CONFIRM=1 make clean-orphans          actually terminate the listed orphans (default is list-only)"
 	@echo "  DRY_RUN=1 make clean-orphans          list only; wins over CONFIRM=1"
 	@echo "  FORCE=1 make clean-orphans            clean even if heavy.lock is held (with CONFIRM=1)"
-	@echo "  NARRATE_FEATURES=\"arabic,3d\" make ...   turn on feature flags (default on: transcripts, mcp; prefix with - to turn off)"
+	@echo "  NARRATE_FEATURES=\"arabic,svg\" make ...  turn on feature flags (default on: transcripts, mcp; prefix with - to turn off)"
 
 setup:
 	@scripts/setup.sh
@@ -55,11 +55,11 @@ pages:
 	@scripts/build-pages.sh
 
 # Safety net for explainer-video refactors (see skills/explainer-video/tests/golden.py)
-golden-audio: export NARRATE_FEATURES += 3d svg
+golden-audio: export NARRATE_FEATURES += svg
 golden-audio:
 	cd $(EV) && HF_HUB_OFFLINE=1 python3 explainer.py audio tests/corpus
 
-golden: export NARRATE_FEATURES += 3d svg
+golden: export NARRATE_FEATURES += svg
 golden: golden-audio
 	python3 $(EV)/tests/golden.py record
 
@@ -67,7 +67,7 @@ golden: golden-audio
 docs:
 	cd $(EV) && python3 explainer.py visual regen
 
-test-unit: export NARRATE_FEATURES += 3d svg
+test-unit: export NARRATE_FEATURES += svg
 test-unit:
 	cd $(EV) && node scripts/ensure-local-visuals.mjs
 	cd $(EV) && node_modules/.bin/tsc -p tsconfig.tests.json --noEmit
@@ -77,7 +77,7 @@ test-unit:
 	cd $(EV) && python3 ../../scripts/run_pytests.py
 	cd $(EV) && node_modules/.bin/tsx --test tests/vectors/*.test.ts
 
-test: export NARRATE_FEATURES += 3d svg
+test: export NARRATE_FEATURES += svg
 test: test-unit
 	python3 scripts/golden_gate.py   # golden scope follows the diff against main (shared atoms: full); FULL=1 forces the full compare
 
@@ -86,12 +86,12 @@ install-hooks:
 	git config core.hooksPath scripts/hooks
 	@echo "Installed git hooks (core.hooksPath=scripts/hooks)"
 
-# sequential 2D + 3D MP4 regression check: render svg & surface3d, verify frame-vs-still PSNR, check flicker
-verify-seq: export NARRATE_FEATURES += 3d svg
+# sequential MP4 regression check: render svg, verify frame-vs-still PSNR, check flicker
+verify-seq: export NARRATE_FEATURES += svg
 verify-seq: export HF_HUB_OFFLINE ?= 1
 verify-seq:
-	cd $(EV) && python3 explainer.py render tests/corpus svg surface3d
-	cd $(EV) && python3 explainer.py verify tests/corpus svg && python3 explainer.py verify tests/corpus surface3d
+	cd $(EV) && python3 explainer.py render tests/corpus svg
+	cd $(EV) && python3 explainer.py verify tests/corpus svg
 	cd $(EV) && python3 tests/flicker.py tests/corpus/out/svg.mp4
 
 # render the svg corpus videos (several tabs) and check them for flicker (frames that differ from both neighbours)
@@ -100,7 +100,7 @@ flicker:
 	cd $(EV) && python3 explainer.py render tests/corpus svg svg-ar && python3 tests/flicker.py tests/corpus/out/svg.mp4 tests/corpus/out/svg-ar.mp4
 
 # fast loop while moving one visual type: make golden-type T=bullets (stills for that type only; data/check for all)
-golden-type: export NARRATE_FEATURES += 3d svg
+golden-type: export NARRATE_FEATURES += svg
 golden-type:
 	python3 $(EV)/tests/golden.py compare --type $(T)
 

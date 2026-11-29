@@ -28,12 +28,12 @@ const PURE_FILENAMES = new Set([
   'capabilities.ts', 'schema.ts', 'semantics.ts', 'meta.ts', 'catalog.ts', 'compute.ts', 'pure.ts', 'avatar-geom.ts',
 ]);
 
-const FORBIDDEN_PURE_PKGS = new Set(['react', 'react-dom', 'remotion', 'three']);
-const FORBIDDEN_PURE_PREFIXES = ['@remotion/', '@react-three/', '@xyflow/', 'react/', 'react-dom/'];
-const FORBIDDEN_PURE_TARGET_RE = /View[23]D|\.tsx$|^src\/(?:visuals|kit2d|flow|focus|continuity|rtl|theme|sdk\/(?:view2d|algo-2d))$/;
+const FORBIDDEN_PURE_PKGS = new Set(['react', 'react-dom', 'remotion']);
+const FORBIDDEN_PURE_PREFIXES = ['@remotion/', '@xyflow/', 'react/', 'react-dom/'];
+const FORBIDDEN_PURE_TARGET_RE = /View2D|\.tsx$|^src\/(?:visuals|kit2d|flow|focus|continuity|rtl|theme|sdk\/(?:view2d|algo-2d))$/;
 
 const BANNED_DETERMINISM_CALLS = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'fetch']);
-const BANNED_GLOBAL_PROPS = new Set(['dangerouslySetInnerHTML', 'innerHTML', 'useFrame']);
+const BANNED_GLOBAL_PROPS = new Set(['dangerouslySetInnerHTML', 'innerHTML']);
 const BANNED_LOCALE_METHODS = new Set(['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']);
 const BANNED_CSS_ANIM_PROPS = new Set([
   'transition', 'transitionDuration', 'transitionProperty',
@@ -48,11 +48,6 @@ export const LEGACY_USE_CURRENT_FRAME = new Set([
 
 export const LEGACY_COLOR_LITERAL_CAPS: Record<string, number> = {
   'title/View2D.tsx': 1,
-  'title/View3D.tsx': 1,
-  'compare/View3D.tsx': 2,
-  'callout/View3D.tsx': 8,
-  'graph/View3D.tsx': 3,
-  'sequence/View3D.tsx': 1,
 };
 
 export const LEGACY_STATIC_SVG_ID_CAPS: Record<string, number> = {
@@ -61,7 +56,6 @@ export const LEGACY_STATIC_SVG_ID_CAPS: Record<string, number> = {
 
 /** Ratcheted legacy allowlist for Remotion delayRender/staticFile async setup in existing views. */
 export const LEGACY_ASYNC_RENDER_CAPS: Record<string, number> = {
-  'mermaid/View3D.tsx': 3,
   'equation/View2D.tsx': 3,
 };
 
@@ -71,7 +65,6 @@ export const LEGACY_ASYNC_RENDER_CAPS: Record<string, number> = {
  * the count cannot grow silently and stale entries get pruned.
  */
 export const RENDER_GATE_ASYNC_CAPS: Record<string, number> = {
-  'src/three/common.tsx': 4,
   'src/visuals/lazy-view.tsx': 2,
   'src/theme.ts': 3, // useFontGate: one delayRender + two continueRender (IFA-273)
   'src/Root.tsx': 1,
@@ -230,13 +223,13 @@ export const lintVisualFile = (label: string, filePath: string, opts: LintFileOp
       if (BANNED_LOCALE_METHODS.has(prop)) add(node, 'forbidden-api', `${prop}() is forbidden (ICU drift); format deterministically`);
     }
 
-    // 4. Identifiers: Intl, useFrame, useCurrentFrame, dangerouslySetInnerHTML, innerHTML
+    // 4. Identifiers: Intl, useCurrentFrame, dangerouslySetInnerHTML, innerHTML
     if (ts.isIdentifier(node)) {
       const id = node.text;
       if (id === 'Intl') add(node, 'forbidden-api', 'Intl is forbidden (Node/Chrome ICU drift)');
       if (BANNED_GLOBAL_PROPS.has(id) && !ts.isPropertyAccessExpression(node.parent)) {
         // Avoid double reporting property access; still catch JSX/import/direct identifiers
-        if (!ts.isImportSpecifier(node.parent) || id === 'useFrame') {
+        if (!ts.isImportSpecifier(node.parent)) {
           add(node, 'forbidden-api', `${id} is forbidden`);
         }
       }
@@ -360,18 +353,18 @@ export const lintVisualDir = (
     const label = `${slug}/${relInDir}`;
     const isTsx = relInDir.endsWith('.tsx');
     labels.push(label);
-    if (relInDir === 'View2D.tsx' || relInDir === 'View3D.tsx') viewCount++;
+    if (relInDir === 'View2D.tsx') viewCount++;
     violations.push(
       ...lintVisualFile(label, full, {
         isView: isTsx,
-        isView2D: isTsx && relInDir !== 'View3D.tsx',
+        isView2D: isTsx,
         isPureVisualFile: isPureFile(full),
         srcRoot,
       }),
     );
   }
   if (viewCount === 0) {
-    violations.push({file: slug, line: 1, rule: 'missing-view', message: `${slug}: expected at least View2D.tsx or View3D.tsx`});
+    violations.push({file: slug, line: 1, rule: 'missing-view', message: `${slug}: expected View2D.tsx`});
   }
   return {checkedFiles: files.length, violations, labels};
 };

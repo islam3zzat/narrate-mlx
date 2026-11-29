@@ -33,30 +33,4 @@ export const catalog: CatalogEntry<'graph'> = {
       caption: 'Only selected tokens traverse the heavy attention branch.',
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Terraced Graph',
-      mode: '3d',
-      narration: 'Signals enter the encoder, branch into attention and skip, and converge at output.',
-      visual: {
-        type: 'graph',
-        heading: '3D Computation Terraces',
-        direction: 'TB',
-        nodes: [
-          {id: 'in', label: 'Input'},
-          {id: 'att', label: 'Attention', tone: 'primary'},
-          {id: 'skip', label: 'Bypass', tone: 'accent'},
-          {id: 'out', label: 'Output'},
-        ],
-        edges: [
-          {from: 'in', to: 'att'},
-          {from: 'in', to: 'skip'},
-          {from: 'att', to: 'out'},
-          {from: 'skip', to: 'out'},
-        ],
-        animate: true,
-      },
-    },
-  ],
 };

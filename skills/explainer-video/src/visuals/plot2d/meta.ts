@@ -15,7 +15,7 @@ export const meta: Meta<'plot2d'> = {
     rules: [
       'Each curve supplies either a safe math `expr` in `x` (max 160 chars; `+ - * / ^`, `sin cos tan asin acos atan sinh cosh tanh exp ln log10 log2 sqrt cbrt abs floor ceil sign round min max pow atan2 hypot clamp`, constants `pi e`; no `eval`) or 2 to 200 sorted `[x, y]` `points`.',
       'Optional `stages` (`point`, `secant`, `tangent`, `riemann`, `zoom`) animate when their `label` is spoken; without `stages`, curves reveal in order when their `label` is spoken. Say a keyword from each label in order, or supply `cues`.',
-      '`focus` names curve `id`s (dims non-focused curves; camera zoom is controlled by `stages`). No `continues`, no 3D, and plot coordinates always draw left to right.',
+      '`focus` names curve `id`s (dims non-focused curves; camera zoom is controlled by `stages`). No `continues`, and plot coordinates always draw left to right.',
     ],
   },
   lint: (v, ctx) => {

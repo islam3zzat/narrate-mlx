@@ -1,18 +1,14 @@
-// Shared scene chrome wrapper for Explainer.tsx and CatalogScene.tsx: background, top bar badges, 3D stage + BandProvider, 2D SceneBody, and Captions.
+// Shared scene chrome wrapper for Explainer.tsx and CatalogScene.tsx: background, top bar badges, SceneBody, and Captions.
 import React from 'react';
 import {AbsoluteFill, interpolate} from 'remotion';
 import constants from './constants.json';
 import {AnimeBackdrop} from './AnimeBackdrop';
 import {Captions, SceneBody} from './visuals';
-import {lazyView} from './visuals/views';
 import {useRtl} from './rtl';
 import {useTheme} from './theme';
-import {headingStyleOf, THREE_D_TYPES} from './visuals/capabilities';
 import {SpeakerTag} from './SpeakerTag';
 import type {SpeakerInfo} from './speakers';
 import type {Scene, Visual} from './types';
-
-const LazyScene3DHost = lazyView(() => import('./three/Scene3DHost'), '3d-host');
 
 export type ChromeScene = Pick<
   Scene,
@@ -28,7 +24,6 @@ export type SceneChromeProps = {
   prev?: Visual;
   fadeIn?: boolean;
   fadeOut?: boolean;
-  mode3d: boolean;
   frame: number;
   audioFrames: number;
   /** Dialogue videos only: who speaks this scene. Nothing is drawn when absent. */
@@ -45,7 +40,6 @@ export const SceneChrome: React.FC<SceneChromeProps> = ({
   prev,
   fadeIn: doFadeIn = true,
   fadeOut: doFadeOut = true,
-  mode3d,
   frame,
   audioFrames,
   speaker,
@@ -97,13 +91,8 @@ export const SceneChrome: React.FC<SceneChromeProps> = ({
           </div>
         </>
       )}
-      {(mode3d || (THREE_D_TYPES as readonly string[]).includes(scene.visual.type)) && (
-        <AbsoluteFill style={{opacity: fade}}>
-          <LazyScene3DHost scene={scene} frame={frame} audioFrames={audioFrames} rtl={rtl} />
-        </AbsoluteFill>
-      )}
       <AbsoluteFill style={{opacity: fade, padding: '120px 110px 230px 110px'}}>
-        <SceneBody visual={scene.visual} frame={frame} lead={scene.leadFrames} audioFrames={audioFrames} reveal={scene.revealSec} prev={prev} focus={scene.focusSec} textOnly={mode3d} rendered={scene.mermaidRendered} figureAsset={scene.figureAsset} figureAspect={scene.figureAspect} />
+        <SceneBody visual={scene.visual} frame={frame} lead={scene.leadFrames} audioFrames={audioFrames} reveal={scene.revealSec} prev={prev} focus={scene.focusSec} rendered={scene.mermaidRendered} figureAsset={scene.figureAsset} figureAspect={scene.figureAspect} />
       </AbsoluteFill>
       {speaker && <SpeakerTag speaker={speaker} frame={frame} lead={scene.leadFrames} fade={fade} place="above-captions" />}
       <Captions text={scene.narration} frame={frame} lead={scene.leadFrames} audioFrames={audioFrames} aligned={scene.sentences} />

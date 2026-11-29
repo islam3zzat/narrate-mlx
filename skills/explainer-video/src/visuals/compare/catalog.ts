@@ -16,20 +16,4 @@ export const catalog: CatalogEntry<'compare'> = {
       ],
     },
   },
-  variants: [
-    {
-      id: '3d',
-      label: '3D Columns',
-      mode: '3d',
-      narration: 'Caching stores key values locally while stateless decoding recomputes them every pass.',
-      visual: {
-        type: 'compare',
-        heading: 'Decoding Trade-offs',
-        columns: [
-          {title: 'KV Cache', tag: 'Memory Bound', items: ['Reuses past projections', 'Linear token cost']},
-          {title: 'Recompute', tag: 'Compute Bound', items: ['Zero extra RAM', 'Quadratic per step']},
-        ],
-      },
-    },
-  ],
 };

@@ -5,16 +5,15 @@
   golden.py compare           regenerate into a scratch dir and diff against tests/golden/ (exit 1 on any difference)
   golden.py compare --type X  same, but stills only for scenes whose visual type is X (data JSON and check output
                               are still compared for every video); `make golden-type T=X`. Fast loop while moving one type.
-  golden.py det               render the stills twice, print PSNR between runs (3D threshold calibration)
+  golden.py det               render the stills twice, print PSNR between runs
 
 Per video: data JSON (byte-identical), normalized `check` output (identical), 3 stills per scene (after the first
-reveal, middle, last frame). 2D and Arabic stills must be pixel-exact (md5 of decoded full-size pixels); 3D stills
-are compared by PSNR of the 640 px review image against PSNR_3D_MIN.
+reveal, middle, last frame). Stills must be pixel-exact (md5 of decoded full-size pixels).
 Stills: one warm Node worker (src/still-worker.mjs) via @remotion/bundler + @remotion/renderer: bundles once across
-all target videos, opens at most one headless Chrome per GL mode (2D vs 3D), selects each composition once, and
-renders with GOLDEN_JOBS (default 4; 3D videos at most GOLDEN_JOBS_3D, default 2) concurrent tabs. GOLDEN_JOBS=1 is the
+all target videos, opens one headless Chrome, selects each composition once, and
+renders with GOLDEN_JOBS (default 4) concurrent tabs. GOLDEN_JOBS=1 is the
 serial run. Under parallel load Chrome sometimes rasterizes a few compositor tiles slightly differently (whole-frame tile
-pattern, max 4-41 levels; serial renders always match), so `compare` re-renders any 2D still that differs on its own
+pattern, max 4-41 levels; serial renders always match), so `compare` re-renders any still that differs on its own
 via render.still_frame, and only fails if that one differs too (a real change is deterministic). `record` renders with
 concurrency 1, so a load artifact never becomes a golden.
 Existing workdirs (sample, oauth21, docs/video) are not in the corpus: their committed audio is stale (see README note
@@ -31,13 +30,11 @@ SKILL = HERE.parent
 CORPUS = HERE / "corpus"
 GOLDEN = HERE / "golden"
 ROOT = SKILL.parent.parent
-PSNR_3D_MIN = float(os.environ.get("PSNR_3D_MIN", "40"))
 def env() -> dict:
     """Built per call: must carry NARRATE_LOCK_HELD, which is set only once main() holds the heavy lock."""
     # event lines would land in the stored check.txt stderr if a wrapper left NARRATE_EVENTS* set
     return {**{k: v for k, v in os.environ.items() if not k.startswith("NARRATE_EVENTS")}, "HF_HUB_OFFLINE": "1"}
 JOBS = max(1, int(os.environ.get("GOLDEN_JOBS", "4")))
-JOBS_3D = max(1, min(JOBS, int(os.environ.get("GOLDEN_JOBS_3D", "2"))))  # 3D: GPU-heavy, one 4-tab render once hung
 
 sys.path.insert(0, str(SKILL))
 import env as ev_env  # noqa: E402  (stdlib only; node/browser discovery)
@@ -155,7 +152,6 @@ def produce(dest: Path, vid: str, stills: bool = True, only=None, jobs=None):
     data = prepare(dest, vid)
     if stills:
         render_stills(dest, vid, data, only, jobs)
-    return data.get("mode") == "3d"
 
 
 def prepare_batch(dest_by_vid: dict[str, Path], workers: int = 6) -> dict[str, dict]:
@@ -204,7 +200,7 @@ def run_worker(worker_videos: list[dict], keep_bundle: bool = False, serve_url: 
 
 def render_stills_batch(items: list[tuple[Path, str, dict, str | set[str] | None]], jobs: int | None = None,
                         already_prepared: bool = False, keep_bundle: bool = False, serve_url: str | None = None) -> str | None:
-    """Render stills for all (dest, vid, data, only) in one bundle + warm browser session per GL mode."""
+    """Render stills for all (dest, vid, data, only) in one bundle + warm browser session."""
     worker_videos = []
     post_jobs = []
     per_vid_targets: dict[str, tuple[Path, list[tuple[str, str, int]]]] = {}
@@ -215,13 +211,11 @@ def render_stills_batch(items: list[tuple[Path, str, dict, str | set[str] | None
         if not targets:
             (dest / "stills.md5").write_text("{}\n")
             continue
-        sdata = data if already_prepared else render.prepare_still(CORPUS, vid)  # validate + sync svgs/mode once per video
-        is3d = sdata.get("mode") == "3d"
-        conc = jobs or (JOBS_3D if is3d else JOBS)
-        gl = os.environ.get("EXPLAINER_GL", "angle") if is3d else None
+        if not already_prepared:
+            render.prepare_still(CORPUS, vid)
+        conc = jobs or JOBS
         worker_videos.append({
             "vid": vid,
-            "gl": gl,
             "concurrency": conc,
             "frames": [{"frame": f, "output": str(CORPUS / "out/stills" / f"{vid}-{f}.png")} for _, _, f in targets],
         })
@@ -267,7 +261,6 @@ def retry_2d_batch(mismatches: list[tuple[str, str, int, Path]], serve_url: str 
         by_vid.setdefault(vid, []).append((name, frame, out_small))
     worker_videos = [{
         "vid": vid,
-        "gl": None,
         "concurrency": 1,
         "frames": [{"frame": fr, "output": str(CORPUS / "out/stills" / f"{vid}-{fr}-retry.png")} for _, fr, _ in items],
     } for vid, items in by_vid.items()]
@@ -320,12 +313,12 @@ def compare(only_types=None, only_videos=None, no_stills=False):
             new = scratch / vid  # data.json and check.txt were made and compared in the first pass
             data = prepared[vid]
             batch.append((new, vid, data, scene_types))
-            batch_meta.append((vid, gold, gdata, new, data.get("mode") == "3d", scene_types))
+            batch_meta.append((vid, gold, gdata, new, scene_types))
     bundle_url = None
     try:
         bundle_url = render_stills_batch(batch, already_prepared=True, keep_bundle=True)
         pending_2d: list[tuple[str, str, int, Path, Path, str]] = []
-        for vid, gold, gdata, new, is3d, scene_types in batch_meta:
+        for vid, gold, gdata, new, scene_types in batch_meta:
             old_md5 = json.loads((gold / "stills.md5").read_text())
             if scene_types is not None:
                 keep = {sc["id"] for sc in gdata["scenes"] if sc["visual"]["type"] in scene_types}
@@ -337,12 +330,7 @@ def compare(only_types=None, only_videos=None, no_stills=False):
             for name in sorted(old_md5, key=lambda n: int(n.rsplit("_", 1)[1])):
                 gold_png = gold / "stills" / f"{name}.png"
                 new_png = new / "stills" / f"{name}.png"
-                if is3d:
-                    db = psnr(new_png, gold_png)
-                    if db < PSNR_3D_MIN:
-                        diag = diff_report(gold_png, new_png, scratch / "diffs" / f"{vid}_{name}.png")
-                        bad.append(f"{vid}: still {name} (3D) PSNR {db:.1f} dB < {PSNR_3D_MIN} ({diag})")
-                elif old_md5[name] != new_md5[name]:
+                if old_md5[name] != new_md5[name]:
                     pending_2d.append((vid, name, int(name.rsplit("_", 1)[1]), gold_png, new_png, old_md5[name]))
         if pending_2d:
             retried_md5 = retry_2d_batch([(v, n, fr, np_p) for v, n, fr, _, np_p, _ in pending_2d], serve_url=bundle_url)
@@ -432,7 +420,6 @@ def det(ids=None, runs: int = 2):
             batch = [(d / vid, vid, prepared[vid], None) for vid in target_ids]
             render_stills_batch(batch, already_prepared=True)
         for vid in target_ids:
-            is3d = prepared[vid].get("mode") == "3d"
             md5s = [json.loads((dirs[r] / vid / "stills.md5").read_text()) for r in range(runs)]
             keys = sorted(md5s[0].keys())
             same = sum(len({m[k] for m in md5s}) == 1 for k in keys)
@@ -440,7 +427,7 @@ def det(ids=None, runs: int = 2):
                 psnr(dirs[0] / vid / "stills" / f"{k}.png", dirs[r] / vid / "stills" / f"{k}.png")
                 for k in keys for r in range(1, runs)
             )
-            print(f"{vid} ({'3D' if is3d else '2D'}): {same}/{len(keys)} pixel-identical across {runs} runs; lowest PSNRs: {lows[:3]}")
+            print(f"{vid}: {same}/{len(keys)} pixel-identical across {runs} runs; lowest PSNRs: {lows[:3]}")
     finally:
         for d in dirs:
             shutil.rmtree(d, ignore_errors=True)

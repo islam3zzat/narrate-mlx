@@ -48,15 +48,7 @@ for (const type of regKeys as VisualType[]) {
     assert.equal(desc.slots.length, desc.carried.length);
     checks++;
 
-    // 4. Mode capability check
-    const mode = variant.mode ?? CAPABILITIES[type].modes[0];
-    assert.ok(
-      (CAPABILITIES[type].modes as readonly string[]).includes(mode),
-      `${type}/${variant.id}: mode "${mode}" is not supported by CAPABILITIES[${type}].modes`,
-    );
-    checks++;
-
-    // 5. RTL capability check
+    // 4. RTL capability check
     if (variant.dir === 'rtl') {
       assert.ok(
         CAPABILITIES[type].rtl === 'yes' || CAPABILITIES[type].rtl === 'warn',
@@ -64,7 +56,7 @@ for (const type of regKeys as VisualType[]) {
       );
     }
 
-    // 6. Scene-level lint must have zero fatal errors (and check focus targets if provided)
+    // 5. Scene-level lint must have zero fatal errors (and check focus targets if provided)
     const sceneLike = {
       id: `${type}-${variant.id}`,
       narration: variant.narration,
@@ -73,7 +65,7 @@ for (const type of regKeys as VisualType[]) {
         ? {focus: variant.focus.map((f, idx) => ({at: `cue_${idx}`, on: f.on}))}
         : {}),
     };
-    const lint = lintScene(sceneLike, {lang: variant.dir === 'rtl' ? 'ar' : 'en', mode});
+    const lint = lintScene(sceneLike, {lang: variant.dir === 'rtl' ? 'ar' : 'en'});
     assert.deepEqual(
       lint.errors,
       [],

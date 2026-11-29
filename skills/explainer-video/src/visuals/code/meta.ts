@@ -18,7 +18,7 @@ export const meta: Meta<'code'> = {
     use: "a short code excerpt (up to 30 lines) with syntax colouring, where a spotlight moves to the lines the narration is talking about; use `svg` for a drawing and `table` for data",
     rules: [
       "`code` is shown exactly as written: at most 30 lines, 80 display cells per line (East Asian wide characters and emoji count 2) and 2400 characters in all (line breaks not counted), spaces for indentation (a tab is an error), no leading or trailing blank lines and no invisible or direction-changing characters (zero-width and other format characters, blank fillers, variation selectors, bidi controls and control characters are errors; so is a line over 160 UTF-16 units). `heading` is at most 50 characters and `caption` at most 160. Too much is an error, never trimmed, so cut the excerpt to the lines that matter. `text` draws it uncoloured.",
-      "Each highlight's `lines` is `\"4\"` or `\"4-6\"` (1-based, inside the code; ranges may overlap or repeat). It takes the spotlight when its `label` is spoken, so say a word of each label in the narration, in the order listed. Before the first highlight the whole excerpt is shown. No `focus`, `continues` or 3D. Keep Arabic, Hebrew and other right-to-left letters out of the code (it is drawn left to right).",
+      "Each highlight's `lines` is `\"4\"` or `\"4-6\"` (1-based, inside the code; ranges may overlap or repeat). It takes the spotlight when its `label` is spoken, so say a word of each label in the narration, in the order listed. Before the first highlight the whole excerpt is shown. No `focus` or `continues`. Keep Arabic, Hebrew and other right-to-left letters out of the code (it is drawn left to right).",
     ],
   },
   lint: (v, ctx) => {

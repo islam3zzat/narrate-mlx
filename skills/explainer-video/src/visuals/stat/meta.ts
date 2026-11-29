@@ -21,7 +21,7 @@ export const meta: Meta<'stat'> = {
     rules: [
       "Numbers are shown with fixed decimals on every frame (default: as many as `value` and `from` have; `decimals` 0 to 4 never rounds, so a value with more places is an error: round it in the source), \",\" grouping from 1,000 and the `unit` after the number as a suffix only (no space for % ‰ ° x ×; write USD, not $). Limits, all errors and never trimmed: `value` at most 1e12, `label` 40 display cells on one line, `unit` 12 characters, `heading` 50, `caption` 160, no invisible or direction-changing characters.",
       "`from` makes the counter run from it to `value` and adds before/after bars and a change chip (percent change against `from`; when `from` is 0 the absolute change). Both must be 0 or more. Set `better: \"down\"` for latency or errors, `\"up\"` for throughput: the change is named in words (up or down, better or worse), never by colour alone, and `tone` overrides it. Bars share one scale when the units match, otherwise each stat has its own; `max` sets the end of the axis (100 for a percentage).",
-      "Stats appear (and count) when their `label` is spoken, so say a word of each label and the number itself as digits, in the order listed, with at most 2 numbers per sentence. `id` is only needed for `focus` (dims the other stats, 2D only). No `continues`, no 3D, and English only (not mirrored in Arabic).",
+      "Stats appear (and count) when their `label` is spoken, so say a word of each label and the number itself as digits, in the order listed, with at most 2 numbers per sentence. `id` is only needed for `focus` (dims the other stats). No `continues`, and English only (not mirrored in Arabic).",
     ],
   },
   lint: (v, ctx) => {

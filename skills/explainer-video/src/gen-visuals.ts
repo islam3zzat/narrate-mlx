@@ -7,8 +7,6 @@ export type VisualEntry = {
   slug: string;
   ident: string;
   pascal: string;
-  has2D: boolean;
-  has3D: boolean;
   /** Has a `board.ts`: the type draws itself on the whiteboard layout. */
   hasBoard: boolean;
   /** semantics.ts exports `speakerRefs`: the speaker ids the visual names (see SpeakerRefs in semantics/types.ts). */
@@ -82,9 +80,8 @@ export const discoverVisuals = (visualsDir: string): VisualEntry[] => {
       throw new Error(`src/visuals/${slug} is missing required file(s): ${missing.join(', ')}`);
     }
     const has2D = fs.existsSync(path.join(dir, 'View2D.tsx'));
-    const has3D = fs.existsSync(path.join(dir, 'View3D.tsx'));
-    if (!has2D && !has3D) {
-      throw new Error(`src/visuals/${slug} must provide at least View2D.tsx or View3D.tsx`);
+    if (!has2D) {
+      throw new Error(`src/visuals/${slug} must provide View2D.tsx`);
     }
     const capText = fs.readFileSync(capPath, 'utf8');
     if (/\bboardContinues\s*:\s*true\b/.test(capText) && !fs.existsSync(path.join(dir, 'board.ts'))) {
@@ -95,8 +92,6 @@ export const discoverVisuals = (visualsDir: string): VisualEntry[] => {
       slug,
       ident: toIdent(slug),
       pascal: toPascal(slug),
-      has2D,
-      has3D,
       hasBoard: fs.existsSync(path.join(dir, 'board.ts')),
       hasSpeakerRefs: /^export\s+const\s+speakerRefs\b/m.test(fs.readFileSync(path.join(dir, 'semantics.ts'), 'utf8')),
       lazy2dOverride: lazyMatch ? lazyMatch[1] === 'true' : undefined,
@@ -165,20 +160,18 @@ import {LOCAL_CAPABILITIES} from '../visuals-local/capabilities';
 ${imports}
 
 export type Capabilities = {
-  /** Where the type can be drawn: layers3d is 3D only. */
-  modes: readonly ('2d' | '3d')[];
-  /** The scene may set \`continues\` (carry the previous scene's diagram across the cut): false, or '2d' (not in 3D yet). Only types whose parts have ids (graph, class, sequence). */
-  continues: false | '2d';
-  /** The scene may set \`continues\` on the whiteboard layout only (needs a board.ts): the leading reveal slots shared with the previous scene (semantics.ts) are drawn already finished, in place. Ignored when \`continues\` is '2d'. */
+  /** Legacy optional field (2D only). */
+  modes?: readonly ['2d'];
+  /** The scene may set \`continues\` (carry the previous scene's diagram across the cut). Only types whose parts have ids (graph, class, sequence). */
+  continues: boolean | '2d';
+  /** The scene may set \`continues\` on the whiteboard layout only (needs a board.ts): the leading reveal slots shared with the previous scene (semantics.ts) are drawn already finished, in place. Ignored when \`continues\` is true. */
   boardContinues?: true;
   /** The type belongs to dialogue videos: a script without \`speakers\` cannot use it (schema.ts rejects it). */
   needsSpeakers?: true;
-  /** The scene may set \`focus\`: 'both' in 2D and 3D, '2d' only in 2D (mermaid, whose 3D view is flat), false never. */
-  focus: false | '2d' | 'both';
+  /** The scene may set \`focus\`: true (or legacy '2d') when supported, false never. */
+  focus: boolean | '2d';
   /** Arabic (right to left): 'yes' laid out mirrored, 'warn' drawn but not mirrored (the type's lint then says what to do). */
   rtl: 'yes' | 'warn';
-  /** How the 3D overlay renders \`heading\`: 'banner' (default) or 'badge' (small mono label, used by callout). */
-  headingStyle?: 'banner' | 'badge';
   /** Optional override for 2D view bundle loading (unlisted visuals default to lazy-loaded). */
   lazy2d?: boolean;
 };
@@ -201,15 +194,11 @@ const typesWhere = (f: (c: Capabilities) => boolean) => entries.filter(([, c]) =
 type TypesWhere<C> = {[T in CapType]: (typeof CAPABILITIES)[T] extends C ? T : never}[CapType];
 
 /** Types whose parts have ids (graph, class, sequence): they support \`continues\` and ids in \`focus\`. */
-export const DIAGRAM_TYPES = typesWhere((c) => c.continues !== false) as TypesWhere<{continues: '2d'}>[];
+export const DIAGRAM_TYPES = typesWhere((c) => Boolean(c.continues)) as TypesWhere<{continues: true | '2d'}>[];
 /** Types whose \`continues\` is honoured by the whiteboard layout only (they carry leading reveal slots; see semantics.ts). */
 export const BOARD_CONTINUES_TYPES: readonly string[] = typesWhere((c) => c.boardContinues === true);
 /** Types that only exist in dialogue videos (the script must declare \`speakers\`). */
 export const DIALOGUE_TYPES: readonly string[] = typesWhere((c) => c.needsSpeakers === true);
-/** Types that only exist in 3D scripts. */
-export const THREE_D_TYPES = typesWhere((c) => !c.modes.includes('2d')) as TypesWhere<{modes: readonly ['3d']}>[];
-/** How the 3D overlay renders a visual type's heading ('banner' by default, or 'badge' for callout). */
-export const headingStyleOf = (t: CapType): 'banner' | 'badge' => (CAPABILITIES[t] as Capabilities).headingStyle ?? 'banner';
 `;
 };
 
@@ -240,7 +229,7 @@ const emitRegistry = (
     .join('\n');
   const docsOrderList = docsOrder.map((s) => `'${s}'`).join(', ');
 
-  return `${HEADER}// The pure list of visual types: schema + semantics + meta for each, with no React, remotion or three behind it
+  return `${HEADER}// The pure list of visual types: schema + semantics + meta for each, with no React or remotion behind it
 // (cli.ts loads it under plain node; test_semantics checks this). The rendering side is src/visuals/views.tsx.
 // Both lists are exhaustive over the visual types, so a type missing from either is a compile error.
 import {z} from 'zod';
@@ -299,7 +288,7 @@ export const describe = (visual: Visual, prev?: Visual, rendered?: {layout?: unk
   (REGISTRY[visual.type].semantics as (v: Visual, p?: Visual, r?: {layout?: unknown}) => Described)(visual, prev, rendered);
 
 /** Style checks of one scene: the type's own lint. Only warns for now (a script that passed the schema must not start failing);
- *  \`errors\` is for rules a type decides are fatal. What a type supports (focus, continues, 3D) is checked by the schema, from
+ *  \`errors\` is for rules a type decides are fatal. What a type supports (focus, continues) is checked by the schema, from
  *  its capabilities. Messages carry no "video/scene: " prefix. */
 export const lintScene = (sc: {visual: ScriptVisual; narration: string}, ctx: Omit<LintCtx, 'narration'>): LintResult => {
   const m = REGISTRY[sc.visual.type].meta as Meta<VisualType>;
@@ -321,11 +310,10 @@ const emitViews = (regOrdered: readonly VisualEntry[], eager2d: readonly string[
     v.lazy2dOverride !== undefined ? !v.lazy2dOverride : eagerSet.has(v.slug);
 
   const eagerList = [
-    ...eager2d.map((s) => bySlug.get(s)).filter((v): v is VisualEntry => !!v && v.has2D && isEager2D(v)),
-    ...regOrdered.filter((v) => v.has2D && !eagerSet.has(v.slug) && isEager2D(v)),
+    ...eager2d.map((s) => bySlug.get(s)).filter((v): v is VisualEntry => !!v && isEager2D(v)),
+    ...regOrdered.filter((v) => !eagerSet.has(v.slug) && isEager2D(v)),
   ];
-  const lazy2dList = regOrdered.filter((v) => v.has2D && !isEager2D(v));
-  const lazy3dList = regOrdered.filter((v) => v.has3D);
+  const lazy2dList = regOrdered.filter((v) => !isEager2D(v));
 
   const eagerImports = eagerList
     .map((v) => `import {View2D as ${v.pascal}2D} from './${v.slug}/View2D';`)
@@ -333,20 +321,16 @@ const emitViews = (regOrdered: readonly VisualEntry[], eager2d: readonly string[
   const lazy2dDecls = lazy2dList
     .map((v) => `const ${v.pascal}2D = lazyView<View2DProps<'${v.slug}'>>(() => import('./${v.slug}/View2D').then((m) => ({default: m.View2D})), '${v.slug}-2d');`)
     .join('\n');
-  const lazy3dDecls = lazy3dList
-    .map((v) => `const ${v.pascal}3D = lazyView<Visual3DProps<Extract<Visual, {type: '${v.slug}'}>>>(() => import('./${v.slug}/View3D').then((m) => ({default: m.View3D})), '${v.slug}-3d');`)
-    .join('\n');
   const viewsEntries = regOrdered
-    .map((v) => `  ${propKey(v.slug)}: {View2D: ${v.has2D ? `${v.pascal}2D` : 'null'}, View3D: ${v.has3D ? `${v.pascal}3D` : 'null'}},`)
+    .map((v) => `  ${propKey(v.slug)}: ${v.pascal}2D,`)
     .join('\n');
 
-  return `${HEADER}// The rendering list: each visual type's 2D and 3D view. SceneBody (visuals.tsx) and Scene3D (three/Scene3D.tsx) look
-// their component up here. The pure list (registry.ts) has the schema and semantics. This is the only place that
+  return `${HEADER}// The rendering list: each visual type's view. SceneBody (visuals.tsx) looks
+// its component up here. The pure list (registry.ts) has the schema and semantics. This is the only place that
 // imports the views, so a type that has none fails to compile once the Record is exhaustive.
-// Heavy and newly added 2D/3D views are lazy-loaded via React.lazy + Remotion delayRender so tabs only parse/load active chunks.
+// Heavy and newly added views are lazy-loaded via React.lazy + Remotion delayRender so tabs only parse/load active chunks.
 import React from 'react';
 import type {Visual} from '../types';
-import type {Visual3DProps} from '../three/common';
 import type {BuiltinVisualType, VisualType} from './registry';
 import type {View2DProps} from './props';
 import {lazyView} from './lazy-view';
@@ -354,31 +338,25 @@ import {LOCAL_VIEWS} from '../visuals-local/views';
 
 export {lazyView};
 
-// Lightweight 2D views kept eager in main bundle
+// Lightweight views kept eager in main bundle
 ${eagerImports}
 
-// Heavy & extension 2D views code-split on demand
+// Heavy & extension views code-split on demand
 ${lazy2dDecls}
 
-// 3D views code-split on demand (Three.js + @react-three/fiber never parsed on 2D renders)
-${lazy3dDecls}
+export type ViewComponent<T extends VisualType> = React.FC<View2DProps<T>>;
 
-type VisualOf<T extends VisualType> = Extract<Visual, {type: T}>;
-/** \`View2D\` is null for a type with no 2D picture of its own (layers3d/surface3d are 3D only);
- *  \`View3D\` is null for a type that cannot be drawn in 3D (schema rejects it in a 3D script). */
-export type ViewSet<T extends VisualType> = {View2D: React.FC<View2DProps<T>> | null; View3D: React.FC<Visual3DProps<VisualOf<T>>> | null};
-
-const BUILTIN_VIEWS: {[T in BuiltinVisualType]: ViewSet<T>} = {
+const BUILTIN_VIEWS: {[T in BuiltinVisualType]: ViewComponent<T>} = {
 ${viewsEntries}
 };
 
-export const VIEWS: {[T in VisualType]: ViewSet<T>} = {
+export const VIEWS: {[T in VisualType]: ViewComponent<T>} = {
   ...BUILTIN_VIEWS,
   ...LOCAL_VIEWS,
-} as {[T in VisualType]: ViewSet<T>};
+} as {[T in VisualType]: ViewComponent<T>};
 
-/** The views of a visual's type, typed loosely for the dispatchers (the Record above is checked per type). */
-export const viewsOf = (v: Visual) => VIEWS[v.type] as {View2D: React.FC<View2DProps<any>> | null; View3D: React.FC<Visual3DProps<any>> | null};
+/** The view of a visual's type, typed loosely for the dispatcher (the Record above is checked per type). */
+export const viewsOf = (v: Visual) => VIEWS[v.type] as React.FC<View2DProps<any>>;
 `;
 };
 
@@ -420,7 +398,7 @@ const emitCatalog = (regOrdered: readonly VisualEntry[]): string => {
     .join('\n');
 
   return `${HEADER}// Exhaustive compile-time catalog registry of every visual construct (\`Record<VisualType, CatalogEntry<...>>\`).
-// Must NOT import React, Remotion, or Three (checked by test_semantics.py).
+// Must NOT import React or Remotion (checked by test_semantics.py).
 import type {BuiltinVisualType, VisualType} from './registry';
 import type {CatalogEntry} from './catalog-types';
 import {LOCAL_CATALOG} from '../visuals-local/catalog';

@@ -492,7 +492,7 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
         atomic_write_text(
             workdir / "public/data" / f"{vid}.json",
             json.dumps(
-                {"id": vid, "title": script["title"], "language": lang, "dir": "rtl" if lang == "ar" else "ltr", "mode": script.get("mode") or "2d",
+                {"id": vid, "title": script["title"], "language": lang, "dir": "rtl" if lang == "ar" else "ltr",
                  **theme_field, "fps": FPS, "totalFrames": total, "scenes": scenes},
                 indent=1,
             ),

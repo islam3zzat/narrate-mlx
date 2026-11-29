@@ -18,17 +18,4 @@ export const catalog: CatalogEntry<'steps'> = {
       ],
     },
   },
-  variants: [
-    {
-      id: '3d-staircase',
-      label: '3D Staircase',
-      mode: '3d',
-      narration: 'Encode inputs, route capacity, compute attention, and project output.',
-      visual: {
-        type: 'steps',
-        heading: 'Ascending Execution Pipeline',
-        items: ['Encode inputs', 'Route capacity', 'Compute attention', 'Project output'],
-      },
-    },
-  ],
 };

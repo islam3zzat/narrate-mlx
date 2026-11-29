@@ -12,7 +12,7 @@ import {ChapterCard} from './ChapterCard';
 import {WhiteboardExplainer} from './whiteboard/Whiteboard';
 import {resolveLayout} from './whiteboard/eligible';
 
-const SceneView: React.FC<{scene: Scene; title: string; index: number; count: number; prev?: Scene; nextContinues: boolean; mode3d: boolean; video: VideoData}> = ({scene, title, index, count, prev, nextContinues, mode3d, video}) => {
+const SceneView: React.FC<{scene: Scene; title: string; index: number; count: number; prev?: Scene; nextContinues: boolean; video: VideoData}> = ({scene, title, index, count, prev, nextContinues, video}) => {
   const frame = useCurrentFrame();
   const audioFrames = Math.round(scene.durationSec * constants.fps);
   return (
@@ -25,7 +25,6 @@ const SceneView: React.FC<{scene: Scene; title: string; index: number; count: nu
       prev={prev?.visual}
       fadeIn={!prev}
       fadeOut={!nextContinues}
-      mode3d={mode3d}
       frame={frame}
       audioFrames={audioFrames}
       speaker={speakerOf(video, scene)}
@@ -71,7 +70,7 @@ export const Explainer: React.FC<{videoId: string; video: VideoData | null; fram
       items.push(
         <TransitionSeries.Sequence key={s.id} durationInFrames={s.frames}>
           <SceneView scene={s} title={video.title} index={i} count={video.scenes.length}
-            prev={s.continues ? video.scenes[i - 1] : undefined} nextContinues={!!video.scenes[i + 1]?.continues} mode3d={video.mode === '3d'} video={video} />
+            prev={s.continues ? video.scenes[i - 1] : undefined} nextContinues={!!video.scenes[i + 1]?.continues} video={video} />
         </TransitionSeries.Sequence>,
       );
     });
@@ -87,7 +86,7 @@ export const Explainer: React.FC<{videoId: string; video: VideoData | null; fram
           const el = (
             <Sequence key={s.id} from={from} durationInFrames={s.frames}>
               <SceneView scene={s} title={video.title} index={i} count={video.scenes.length}
-                prev={s.continues ? video.scenes[i - 1] : undefined} nextContinues={!!video.scenes[i + 1]?.continues} mode3d={video.mode === '3d'} video={video} />
+                prev={s.continues ? video.scenes[i - 1] : undefined} nextContinues={!!video.scenes[i + 1]?.continues} video={video} />
             </Sequence>
           );
           from += s.frames;

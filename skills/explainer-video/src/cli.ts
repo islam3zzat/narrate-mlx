@@ -29,7 +29,6 @@ import {checkMermaidAnimation, type MermaidCheckResult, type MermaidCheckScene} 
 import {LedgerSchema, ledgerIssues, type Ledger} from './ledger';
 import {computeFrameSchedule} from './frame-schedule';
 import {englishVoices} from './voices';
-import {whiteboardBlockers} from './whiteboard/eligible';
 import {checkVisualFiles, writeVisualFiles} from './gen-visuals';
 import {styleIssues, BuiltinStyleSchema, StyleSchema, DEFAULT_STYLE, type StyleDef} from './styles';
 import {loadStyle} from './style-files';
@@ -135,7 +134,7 @@ if (cmd === 'schema') {
       }
       for (const [si, sc] of r.data.scenes.entries()) {
         const carried = sc.continues && si > 0 ? describe(sc.visual, r.data.scenes[si - 1].visual).carried : undefined;
-        const l = lintScene(sc, {lang: r.data.language, mode: r.data.mode, carried});
+        const l = lintScene(sc, {lang: r.data.language, carried});
         errors.push(...l.errors.map((e) => `${id}/${sc.id}: ${e}`));
         warnings.push(...l.warnings.map((w) => `${id}/${sc.id}: ${w}`));
         if (sc.visual.type === 'equation') {
@@ -163,13 +162,6 @@ if (cmd === 'schema') {
       }
       // narration style (English only; the blameless lint is off until the script's style turns it on)
       warnings.push(...lintNarration(r.data.scenes, {lang: r.data.language, blameless: style?.lint.blameless}).map((w) => `${id}/${w.scene}: ${w.message}`));
-      // an automatic layout quietly becomes slides when the text has a glyph the board's hand font lacks: say so
-      if (r.data.layout === undefined) {
-        const blockers = whiteboardBlockers(r.data);
-        // only when the text is the sole reason (Arabic, 3D, chapters and the like are choices, not something to fix)
-        const glyph = blockers.every((b) => b.kind === 'glyph') ? blockers[0] : undefined;
-        if (glyph) warnings.push(`${id}: ${glyph.path.join('.')}: this video is drawn as slides, not on the whiteboard, because ${glyph.message}. Fix the text for the whiteboard, or set "layout": "slides" to silence this`);
-      }
       out[id] = {errors, warnings};
       if (style || !r.data.style) parsed[id] = r.data;
     }
@@ -221,16 +213,12 @@ if (cmd === 'schema') {
       if (!Array.isArray(desc.slots) || desc.slots.length !== desc.carried.length) {
         catalogErrors.push(`${slug}/${v.id}: invalid describe() output`);
       }
-      const mode = v.mode ?? CAPABILITIES[t].modes[0];
-      if (!(CAPABILITIES[t].modes as readonly string[]).includes(mode)) {
-        catalogErrors.push(`${slug}/${v.id}: unsupported mode "${mode}"`);
-      }
       const lint = lintScene(
         {
           visual: parsed.data as ScriptData['scenes'][number]['visual'],
           narration: v.narration,
         },
-        {lang: v.dir === 'rtl' ? 'ar' : 'en', mode},
+        {lang: v.dir === 'rtl' ? 'ar' : 'en'},
       );
       for (const e of lint.errors) catalogErrors.push(`${slug}/${v.id}: ${e}`);
       if (v.focus?.length) {
@@ -264,7 +252,6 @@ if (cmd === 'schema') {
     type: t,
     variantLabel: v.label,
     theme: v.theme ?? 'cel-sky',
-    mode: v.mode ?? caps.modes[0],
     dir: v.dir ?? 'ltr',
     visual: v.visual,
     narration: v.narration,
@@ -279,7 +266,6 @@ if (cmd === 'schema') {
     JSON.stringify({
       type: t,
       rtl: caps.rtl,
-      modes: caps.modes,
       leadFrames: Math.round(constants.leadSec * constants.fps),
       durationInFrames: durOf(entry.default),
       defaultProps: toProps(entry.default),

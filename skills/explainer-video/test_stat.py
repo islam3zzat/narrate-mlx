@@ -118,7 +118,6 @@ class StatBehaviourTests(unittest.TestCase):
         vis_focus = visual([st("uptime", 99.9, id="a"), st("latency", 180, id="b"), st("errors", 2)])
         narr = "Uptime reached 99.9 percent. Latency fell to 180. Errors stayed at 2."
         cls.V = validate({
-            "mode_3d": script(mode="3d"),
             "continues": {"title": "t", "scenes": [script()["scenes"][0], {**script()["scenes"][0], "id": "s2", "continues": True}]},
             "focus_ok": script(vis_focus, narr, scene={"focus": [{"at": "latency fell", "on": ["b"]}, {"at": "errors", "on": []}]}),
             "focus_bad": script(vis_focus, narr, scene={"focus": [{"at": "latency fell", "on": ["nope"]}]}),
@@ -129,9 +128,7 @@ class StatBehaviourTests(unittest.TestCase):
         out = json.loads(tsx(["src/cli.ts", "describe"], json.dumps([{"visual": v, "prev": None}])))
         self.assertEqual(out, [{"slots": ["uptime", "latency"], "carried": [False, False]}])
 
-    def test_two_d_only_and_no_continues(self):
-        errs = self.V["mode_3d"]["errors"]
-        self.assertTrue(any('"stat" cannot be drawn in "3d" mode' in e for e in errs), errs)
+    def test_no_continues(self):
         self.assertTrue(any("continues works on" in e for e in self.V["continues"]["errors"]))
 
     def test_focus_names_stat_ids(self):

@@ -1,4 +1,4 @@
-// Pure shared narration/bidi/RTL lint helpers for visual meta modules (no React/remotion/three imports).
+// Pure shared narration/bidi/RTL lint helpers for visual meta modules (no React/remotion imports).
 import {locateInOrder, normWord} from '../words';
 import {bidiIn} from './chars';
 

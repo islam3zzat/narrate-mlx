@@ -2,7 +2,6 @@
 // What each visual type supports. Pure leaf (no schema or React behind it), so src/schema.ts can derive its rules from it
 // without an import cycle; each type's own list is src/visuals/<type>/capabilities.ts (re-exported by its meta).
 import {LOCAL_CAPABILITIES} from '../visuals-local/capabilities';
-import {capabilities as layers3d} from './layers3d/capabilities';
 import {capabilities as title} from './title/capabilities';
 import {capabilities as bullets} from './bullets/capabilities';
 import {capabilities as compare} from './compare/capabilities';
@@ -23,7 +22,6 @@ import {capabilities as plot2d} from './plot2d/capabilities';
 import {capabilities as linkedPlot} from './linked-plot/capabilities';
 import {capabilities as cancellationGrid} from './cancellation-grid/capabilities';
 import {capabilities as field2d} from './field2d/capabilities';
-import {capabilities as surface3d} from './surface3d/capabilities';
 import {capabilities as chart} from './chart/capabilities';
 import {capabilities as ablation} from './ablation/capabilities';
 import {capabilities as matrix} from './matrix/capabilities';
@@ -36,26 +34,23 @@ import {capabilities as arrayAlgo} from './array-algo/capabilities';
 import {capabilities as graphAlgo} from './graph-algo/capabilities';
 
 export type Capabilities = {
-  /** Where the type can be drawn: layers3d is 3D only. */
-  modes: readonly ('2d' | '3d')[];
-  /** The scene may set `continues` (carry the previous scene's diagram across the cut): false, or '2d' (not in 3D yet). Only types whose parts have ids (graph, class, sequence). */
-  continues: false | '2d';
-  /** The scene may set `continues` on the whiteboard layout only (needs a board.ts): the leading reveal slots shared with the previous scene (semantics.ts) are drawn already finished, in place. Ignored when `continues` is '2d'. */
+  /** Legacy optional field (2D only). */
+  modes?: readonly ['2d'];
+  /** The scene may set `continues` (carry the previous scene's diagram across the cut). Only types whose parts have ids (graph, class, sequence). */
+  continues: boolean | '2d';
+  /** The scene may set `continues` on the whiteboard layout only (needs a board.ts): the leading reveal slots shared with the previous scene (semantics.ts) are drawn already finished, in place. Ignored when `continues` is true. */
   boardContinues?: true;
   /** The type belongs to dialogue videos: a script without `speakers` cannot use it (schema.ts rejects it). */
   needsSpeakers?: true;
-  /** The scene may set `focus`: 'both' in 2D and 3D, '2d' only in 2D (mermaid, whose 3D view is flat), false never. */
-  focus: false | '2d' | 'both';
+  /** The scene may set `focus`: true (or legacy '2d') when supported, false never. */
+  focus: boolean | '2d';
   /** Arabic (right to left): 'yes' laid out mirrored, 'warn' drawn but not mirrored (the type's lint then says what to do). */
   rtl: 'yes' | 'warn';
-  /** How the 3D overlay renders `heading`: 'banner' (default) or 'badge' (small mono label, used by callout). */
-  headingStyle?: 'banner' | 'badge';
   /** Optional override for 2D view bundle loading (unlisted visuals default to lazy-loaded). */
   lazy2d?: boolean;
 };
 
 export const BUILTIN_CAPABILITIES = {
-  layers3d,
   title,
   bullets,
   compare,
@@ -76,7 +71,6 @@ export const BUILTIN_CAPABILITIES = {
   'linked-plot': linkedPlot,
   'cancellation-grid': cancellationGrid,
   field2d,
-  surface3d,
   chart,
   ablation,
   matrix,
@@ -103,12 +97,8 @@ const typesWhere = (f: (c: Capabilities) => boolean) => entries.filter(([, c]) =
 type TypesWhere<C> = {[T in CapType]: (typeof CAPABILITIES)[T] extends C ? T : never}[CapType];
 
 /** Types whose parts have ids (graph, class, sequence): they support `continues` and ids in `focus`. */
-export const DIAGRAM_TYPES = typesWhere((c) => c.continues !== false) as TypesWhere<{continues: '2d'}>[];
+export const DIAGRAM_TYPES = typesWhere((c) => Boolean(c.continues)) as TypesWhere<{continues: true | '2d'}>[];
 /** Types whose `continues` is honoured by the whiteboard layout only (they carry leading reveal slots; see semantics.ts). */
 export const BOARD_CONTINUES_TYPES: readonly string[] = typesWhere((c) => c.boardContinues === true);
 /** Types that only exist in dialogue videos (the script must declare `speakers`). */
 export const DIALOGUE_TYPES: readonly string[] = typesWhere((c) => c.needsSpeakers === true);
-/** Types that only exist in 3D scripts. */
-export const THREE_D_TYPES = typesWhere((c) => !c.modes.includes('2d')) as TypesWhere<{modes: readonly ['3d']}>[];
-/** How the 3D overlay renders a visual type's heading ('banner' by default, or 'badge' for callout). */
-export const headingStyleOf = (t: CapType): 'banner' | 'badge' => (CAPABILITIES[t] as Capabilities).headingStyle ?? 'banner';

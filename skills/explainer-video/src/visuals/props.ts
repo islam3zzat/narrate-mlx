@@ -1,4 +1,4 @@
-// Props of a type's 2D view. (3D views take Visual3DProps from ../three/common.) Types only.
+// Props of a visual type's view. Types only.
 import type {MermaidRendered, Visual} from '../types';
 import type {FocusEvent} from '../focus';
 

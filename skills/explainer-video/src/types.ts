@@ -25,11 +25,9 @@ export type VideoData = {
   id: string; title: string; fps: number; totalFrames: number; scenes: Scene[];
   /** The script's language and its text direction (explainer.py writes both; older data files have neither: left to right). */
   language?: 'en' | 'ar'; dir?: 'ltr' | 'rtl';
-  /** Missing in older data files: 2d. */
-  mode?: '2d' | '3d';
   /** Visual theme (absent = cel-sky). */
   theme?: ThemeName;
-  /** The script's `layout` as written: 'whiteboard', 'slides', or absent = automatic (src/whiteboard/eligible.ts resolveLayout). */
+  /** The script's `layout` as written: 'slides' (default when absent, paired with cel-sky theme) or 'whiteboard' (src/whiteboard/eligible.ts resolveLayout). */
   layout?: 'whiteboard' | 'slides';
   /** Two-voice dialogue (podcast style), in script order: id to display name and role. Absent for every other video; the voices stay audio-side. */
   speakers?: Record<string, {name: string; role: string}>;

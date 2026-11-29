@@ -1,4 +1,4 @@
-// Style checks on what the voice says, across a whole script. Pure (no React, remotion or three), warnings only.
+// Style checks on what the voice says, across a whole script. Pure (no React or remotion), warnings only.
 // English only: Arabic narration is not checked (its own rules live in explainer.py check_arabic_narration).
 // Wired into `cli.ts validate`; the checks are plain functions of the narration text.
 

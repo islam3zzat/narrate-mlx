@@ -16,7 +16,6 @@ const msgs = (v: unknown) => parse(v).error?.issues.map((i) => i.message) ?? [];
 
 // ---- capabilities ----
 for (const t of ['duo', 'stance', 'notes'] as const) {
-  assert.deepEqual(CAPABILITIES[t].modes, ['2d']);
   assert.equal(CAPABILITIES[t].focus, false);
   assert.equal(CAPABILITIES[t].continues, false);
   assert.ok((WHITEBOARD_DRAWN_TYPES as readonly string[]).includes(t), `${t} draws itself on the board`);
@@ -63,9 +62,10 @@ assert.deepEqual(speakerRefsOf({type: 'duo', question: 'Q?'} as Visual), []);
   // continues: whiteboard only, carried leading prefix
   const bs = (entries: unknown[], extra: Record<string, unknown> = {}) => ({...sc('s2', 'b', stance(entries)), ...extra});
   const run = (second: Record<string, unknown>, over: Record<string, unknown> = {}) => ({title: 'T', speakers: sp, ...over, scenes: [sc('s1', 'a', stance([e('a', 'x', 'claim')])), second]});
-  assert.deepEqual(errs(run(bs([e('a', 'x', 'claim'), e('b', 'y', 'disagree', 0)], {continues: true}))), [], 'a stance run continues on the board');
-  assert.ok(errs(run(bs([e('a', 'x', 'claim'), e('b', 'y', 'disagree', 0)], {continues: true}), {layout: 'slides'})).some((m) => /needs the whiteboard layout/.test(m)), 'slides cannot continue');
-  assert.ok(errs(run({...bs([e('a', 'other', 'claim')]), continues: true, visual: stance([e('a', 'other', 'claim')], 'Another question?')})).some((m) => /shares no leading/.test(m)), 'a different question carries nothing');
+  assert.deepEqual(errs(run(bs([e('a', 'x', 'claim'), e('b', 'y', 'disagree', 0)], {continues: true}), {layout: 'whiteboard'})), [], 'a stance run continues on the board');
+  assert.ok(errs(run(bs([e('a', 'x', 'claim'), e('b', 'y', 'disagree', 0)], {continues: true}))).some((m) => /needs "layout": "whiteboard"/.test(m)), 'default slides cannot continue');
+  assert.ok(errs(run(bs([e('a', 'x', 'claim'), e('b', 'y', 'disagree', 0)], {continues: true}), {layout: 'slides'})).some((m) => /needs "layout": "whiteboard"/.test(m)), 'explicit slides cannot continue');
+  assert.ok(errs(run({...bs([e('a', 'other', 'claim')]), continues: true, visual: stance([e('a', 'other', 'claim')], 'Another question?')}, {layout: 'whiteboard'})).some((m) => /shares no leading/.test(m)), 'a different question carries nothing');
 }
 
 // ---- carried slots ----
@@ -83,7 +83,7 @@ assert.deepEqual(describe({type: 'duo', question: 'Q?', quote: 'q'} as Visual).s
 assert.deepEqual(describe({type: 'duo', question: 'Q?'} as Visual).slots, ['Q?']);
 
 // ---- lint ----
-const lint = (v: unknown, narration = 'x y z', carried?: boolean[]) => lintScene({visual: v as never, narration}, {lang: 'en', mode: '2d', carried});
+const lint = (v: unknown, narration = 'x y z', carried?: boolean[]) => lintScene({visual: v as never, narration}, {lang: 'en', carried});
 assert.ok(lint(stance([e('a', 'one', 'claim'), e('b', 'two', 'claim')]), 'one two').warnings.some((w) => /no "disagree" entry/.test(w)), 'stance without a disagree warns');
 assert.ok(!lint(stance([e('a', 'one', 'claim')]), 'one').warnings.some((w) => /disagree/.test(w)), 'a lone first entry does not');
 assert.ok(!lint(stance(open), 'x and y').warnings.some((w) => /disagree/.test(w)));
@@ -93,7 +93,7 @@ assert.ok(lint(stance(spoken), 'nothing relevant').warnings.some((w) => /entry 1
 assert.ok(!lint(stance(spoken), 'nothing relevant', [true, true, true]).warnings.some((w) => /entry/.test(w)), 'a carried entry need not be spoken');
 assert.ok(lint({type: 'notes', heading: 'H', items: [{text: 'alpha'}]}, 'beta').warnings.some((w) => /note 1/.test(w)));
 assert.ok(lint({type: 'duo', question: 'Gate everything?'}, 'unrelated words').warnings.some((w) => /duo question/.test(w)));
-assert.ok(lintScene({visual: {type: 'duo', question: 'Q?'} as never, narration: 'q'}, {lang: 'ar', mode: '2d'}).warnings.some((w) => /English only/.test(w)), 'Arabic is flagged');
+assert.ok(lintScene({visual: {type: 'duo', question: 'Q?'} as never, narration: 'q'}, {lang: 'ar'}).warnings.some((w) => /English only/.test(w)), 'Arabic is flagged');
 
 // ---- the board: a continued scene draws its carried part exactly where the previous scene ended ----
 const narration = 'one two three four five six seven eight nine ten eleven twelve';

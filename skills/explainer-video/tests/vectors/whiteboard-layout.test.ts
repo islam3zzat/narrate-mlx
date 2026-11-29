@@ -160,21 +160,21 @@ assert.equal(unsupportedGlyph('done \u2713'), '\u2713');
   assert.deepEqual(msgs({...base(), layout: 'slides', language: 'ar'}).filter((m) => m.includes('English only')), [], 'slides is always allowed');
 }
 
-// Automatic layout (no `layout` in the script): the board whenever it can draw the video, else slides.
+// Layout resolution: `slides` (with `cel-sky`) is the default when `layout` is absent; `whiteboard` is opt-in.
 {
   const sc = (over: Record<string, unknown> = {}) => ({narration: 'Hello there.', visual: {type: 'table'}, ...over});
-  const v = (over: Record<string, unknown> = {}, scenes = [sc()]) => ({language: 'en', mode: '2d', scenes, ...over});
-  assert.equal(resolveLayout(v()), 'whiteboard', 'default is the board, even for a type it has no drawing for');
-  assert.equal(resolveLayout(v({theme: 'paper'})), 'whiteboard');
+  const v = (over: Record<string, unknown> = {}, scenes = [sc()]) => ({language: 'en', scenes, ...over});
+  assert.equal(resolveLayout(v()), 'slides', 'default is slides');
+  assert.equal(resolveLayout(v({theme: 'paper'})), 'slides', 'paper theme without layout stays slides');
   assert.equal(resolveLayout(v(), 'slides'), 'slides', 'explicit slides wins');
+  assert.equal(resolveLayout(v(), 'whiteboard'), 'whiteboard', 'explicit whiteboard wins');
   assert.equal(resolveLayout(v({language: 'ar'})), 'slides');
-  assert.equal(resolveLayout(v({mode: '3d'})), 'slides');
   assert.equal(resolveLayout(v({}, [sc({chapter: 'Part'})])), 'slides');
   assert.equal(resolveLayout(v({}, [sc({continues: true})])), 'slides');
   assert.equal(resolveLayout(v({}, [sc({narration: 'Go \u2192 there.'})])), 'slides');
   assert.equal(whiteboardBlockers(v({language: 'ar'}))[0].kind, 'setup');
   assert.equal(whiteboardBlockers(v({}, [sc({narration: 'Go \u2192 there.'})]))[0].kind, 'glyph');
-  assert.equal(resolveLayout({scenes: [sc()]}), 'whiteboard', 'older data files without language or mode');
+  assert.equal(resolveLayout({scenes: [sc()]}), 'slides', 'older data files without language default to slides');
 }
 
 // No content from any example script may be baked into the layouts (emphasis must come from the narration).

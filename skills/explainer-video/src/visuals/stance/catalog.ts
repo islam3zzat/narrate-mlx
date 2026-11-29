@@ -25,9 +25,9 @@ export const catalog: CatalogEntry<'stance'> = {
   },
   variants: [
     {
-      id: 'slides',
-      label: 'Slides layout (cel-sky)',
-      theme: 'cel-sky',
+      id: 'whiteboard',
+      label: 'Whiteboard layout',
+      layout: 'whiteboard',
       narration: 'Yes, one missed check is a breach. But another hop blows the budget. So verify signed tokens at the edge. Fine, if tokens stay short-lived.',
       speakers,
       speaker: 'b',
@@ -44,6 +44,7 @@ export const catalog: CatalogEntry<'stance'> = {
     {
       id: 'continued',
       label: 'Continues the opening',
+      layout: 'whiteboard',
       narration: 'So verify signed tokens at the edge. Fine, if tokens stay short-lived.',
       speakers,
       speaker: 'b',

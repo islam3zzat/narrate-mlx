@@ -23,8 +23,7 @@
     "graph",
     "flow",
     "sequence",
-    "class",
-    "layers3d"
+    "class"
   ],
   "ledger": {
     "required": false,

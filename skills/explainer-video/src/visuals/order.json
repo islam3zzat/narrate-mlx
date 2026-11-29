@@ -1,13 +1,13 @@
 {
   "registry": [
-    "layers3d", "title", "bullets", "compare", "steps", "flow", "fanout",
+    "title", "bullets", "compare", "steps", "flow", "fanout",
     "table", "callout", "mermaid", "graph", "sequence", "class", "svg",
     "timeline", "code", "stat", "plot2d", "linked-plot", "cancellation-grid",
-    "field2d", "surface3d", "chart", "ablation", "matrix", "equation", "figure",
+    "field2d", "chart", "ablation", "matrix", "equation", "figure",
     "duo", "notes", "stance"
   ],
   "schema": [
-    "layers3d", "surface3d", "title", "bullets", "compare", "steps", "flow",
+    "title", "bullets", "compare", "steps", "flow",
     "fanout", "table", "callout", "mermaid", "graph", "sequence", "class",
     "svg", "timeline", "code", "stat", "plot2d", "linked-plot",
     "cancellation-grid", "field2d", "chart", "ablation", "matrix", "equation",
@@ -17,7 +17,7 @@
     "title", "bullets", "compare", "steps", "flow", "fanout", "table",
     "graph", "sequence", "class", "mermaid", "callout", "duo", "stance", "notes", "svg", "timeline",
     "code", "stat", "plot2d", "linked-plot", "cancellation-grid", "field2d",
-    "chart", "ablation", "matrix", "equation", "figure", "surface3d", "layers3d"
+    "chart", "ablation", "matrix", "equation", "figure"
   ],
   "eager2d": [
     "title", "callout", "bullets", "steps", "compare", "table", "flow",

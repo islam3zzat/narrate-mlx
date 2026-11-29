@@ -5,8 +5,7 @@ import type {MermaidRendered, Visual} from './types';
 import type {FocusEvent} from './focus';
 import {stripTashkeel, useRtl} from './rtl';
 import {viewsOf} from './visuals/views';
-import {headingStyleOf, THREE_D_TYPES} from './visuals/capabilities';
-import {Heading, box} from './kit2d';
+import {box} from './kit2d';
 
 export const Captions: React.FC<{text: string; frame: number; lead: number; audioFrames: number; aligned?: {text: string; start: number}[]}> = ({text, frame, lead, audioFrames, aligned}) => {
   if (aligned?.length) {
@@ -56,31 +55,7 @@ const CaptionBox: React.FC<{text: string}> = ({text}) => {
   );
 };
 
-export const SceneBody: React.FC<{visual: Visual; frame: number; lead: number; audioFrames: number; reveal?: number[]; prev?: Visual; focus?: FocusEvent[]; textOnly?: boolean; rendered?: MermaidRendered; figureAsset?: string; figureAspect?: number}> = ({visual: v, frame, lead, audioFrames, reveal, prev, focus, textOnly, rendered, figureAsset, figureAspect}) => {
-  const rtl = useRtl();
-  const {C, MONO, BORDER, isAnime, cel} = useTheme();
-  const ls = (px: number) => (rtl ? 0 : px);   // Arabic letters must stay joined: no letter-spacing
-  if (textOnly || (THREE_D_TYPES as readonly string[]).includes(v.type)) {
-    // The picture is drawn by the full-frame 3D canvas behind this (Explainer.tsx); only the 2D text sits here.
-    const cap = 'caption' in v ? v.caption : undefined;
-    const isBadge = headingStyleOf(v.type) === 'badge';
-    const warn = 'tone' in v && v.tone === 'warn';
-    return (
-      <div style={{height: '100%', display: 'flex', flexDirection: 'column'}}>
-        {isBadge && 'heading' in v
-          // a badge heading (e.g. callout) is a small label, styled as in 2D (not a scene heading)
-          ? <div style={{
-              fontSize: 32, letterSpacing: ls(3), textTransform: 'uppercase', fontFamily: MONO, fontWeight: 700,
-              color: isAnime && warn ? '#ffffff' : C.ink,
-              background: warn ? C.danger : C.primary, alignSelf: 'flex-start', padding: '4px 16px',
-              ...(isAnime ? {border: `${BORDER}px solid ${C.ink}`, borderRadius: 6, boxShadow: `4px 4px 0 ${cel.shadowTint}`, transform: 'skewX(-8deg)'} : {}),
-            }}>{v.heading}</div>
-          : 'heading' in v && <Heading text={v.heading} />}
-        <div style={{flex: 1}} />
-        {cap && <div style={{fontSize: 30, color: C.dim, textAlign: 'center', ...(isAnime ? {fontWeight: 600} : {})}}>{cap}</div>}
-      </div>
-    );
-  }
-  const View2D = viewsOf(v).View2D;
-  return View2D ? <View2D visual={v} frame={frame} lead={lead} audioFrames={audioFrames} reveal={reveal} prev={prev} focus={focus} rendered={rendered} figureAsset={figureAsset} figureAspect={figureAspect} /> : null;
+export const SceneBody: React.FC<{visual: Visual; frame: number; lead: number; audioFrames: number; reveal?: number[]; prev?: Visual; focus?: FocusEvent[]; rendered?: MermaidRendered; figureAsset?: string; figureAspect?: number}> = ({visual: v, frame, lead, audioFrames, reveal, prev, focus, rendered, figureAsset, figureAspect}) => {
+  const View2D = viewsOf(v);
+  return <View2D visual={v} frame={frame} lead={lead} audioFrames={audioFrames} reveal={reveal} prev={prev} focus={focus} rendered={rendered} figureAsset={figureAsset} figureAspect={figureAspect} />;
 };

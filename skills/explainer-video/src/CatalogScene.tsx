@@ -6,11 +6,9 @@ import {ChromeBackdrop, SceneChrome} from './SceneChrome';
 import {RtlContext} from './rtl';
 import {ThemeContext, getTheme, useFontGate, useTheme, type ThemeName} from './theme';
 import {BoardScene, PaperOverlay, boardTheme} from './whiteboard/Whiteboard';
-import {whiteboardBlockers} from './whiteboard/eligible';
 import {HAND, INK, PAPER} from './sdk/annotate';
 import type {Scene} from './types';
 import type {MermaidRendered, Visual} from './types';
-import {CAPABILITIES, THREE_D_TYPES} from './visuals/capabilities';
 import type {CatalogFocusCue} from './visuals/catalog-types';
 import {SpeakersProvider, useSpeakers} from './speakers';
 import {REGISTRY, describe as describeVisual, type VisualType} from './visuals/registry';
@@ -18,11 +16,10 @@ import {REGISTRY, describe as describeVisual, type VisualType} from './visuals/r
 export type CatalogSceneProps = {
   type: VisualType;
   variantLabel: string;
-  /** Absent = automatic: the whiteboard layout when this variant can use it, like a script without `layout`. A set theme other than paper keeps the slide layout (it is the theme being shown). */
+  /** Absent = default (`cel-sky` theme when in slides layout). */
   theme?: ThemeName;
-  /** Studio-editable: 'slides' shows the slide layout, 'whiteboard' forces the board. */
+  /** Studio-editable: absent or 'slides' shows the slide layout (default, cel-sky), 'whiteboard' shows the board. */
   layout?: 'whiteboard' | 'slides';
-  mode: '2d' | '3d';
   dir: 'ltr' | 'rtl';
   visual: Visual;
   narration: string;
@@ -40,7 +37,6 @@ const CatalogInner: React.FC<CatalogSceneProps & {board: boolean}> = ({
   board,
   type,
   variantLabel,
-  mode,
   visual,
   narration,
   focus,
@@ -62,10 +58,7 @@ const CatalogInner: React.FC<CatalogSceneProps & {board: boolean}> = ({
 
   // Validate live edited props cleanly against the visual's Zod 4 schema.
   const parsed = REGISTRY[type].schema.safeParse(visual);
-  const supportedModes = CAPABILITIES[type].modes as readonly string[];
-  const effectiveMode: '2d' | '3d' = supportedModes.includes(mode) ? mode : (supportedModes[0] as '2d' | '3d');
   const validVisual = parsed.success ? (parsed.data as Visual) : null;
-  const is3d = Boolean(validVisual && (effectiveMode === '3d' || (THREE_D_TYPES as readonly string[]).includes(validVisual.type)));
 
   const desc = React.useMemo(
     () => (validVisual ? describeVisual(validVisual, prev, mermaidRendered) : {slots: [], carried: []}),
@@ -129,9 +122,8 @@ const CatalogInner: React.FC<CatalogSceneProps & {board: boolean}> = ({
         sentences: [{text: narration, start: 0.08}],
       }}
       title={`Visual Catalog · ${type}`}
-      counterLabel={`${variantLabel} · ${effectiveMode.toUpperCase()}`}
+      counterLabel={variantLabel}
       prev={prev}
-      mode3d={is3d}
       frame={frame}
       audioFrames={audioFrames}
       speaker={speaker}
@@ -139,16 +131,9 @@ const CatalogInner: React.FC<CatalogSceneProps & {board: boolean}> = ({
   );
 };
 
-/** True when this variant is shown on the whiteboard: the same rule a script without `layout` gets (resolveLayout). */
-export const catalogUsesBoard = (p: Pick<CatalogSceneProps, 'theme' | 'layout' | 'mode' | 'dir' | 'type' | 'visual' | 'narration'>): boolean => {
-  if (p.layout === 'slides') return false;
-  if (p.layout === 'whiteboard') return true;
-  const modes = CAPABILITIES[p.type].modes as readonly string[];
-  const mode = modes.includes(p.mode) ? p.mode : modes[0];
-  // an explicit theme (cel-sky included) is what the variant is there to show
-  if (p.theme !== undefined && p.theme !== 'paper') return false;
-  return whiteboardBlockers({language: p.dir === 'rtl' ? 'ar' : 'en', mode, scenes: [{narration: p.narration, visual: p.visual}]}).length === 0;
-};
+/** True when this variant is shown on the whiteboard: opt-in (`layout === 'whiteboard'`), matching scripts. */
+export const catalogUsesBoard = (p: Pick<CatalogSceneProps, 'layout'>): boolean =>
+  p.layout === 'whiteboard';
 
 export const CatalogScene: React.FC<CatalogSceneProps> = (props) => {
   const rtl = props.dir === 'rtl';

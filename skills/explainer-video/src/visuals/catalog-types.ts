@@ -1,5 +1,5 @@
 // Pure catalog fixture types for Remotion Studio visual previews and coverage tests.
-// Pure TS leaf (no React, Remotion, or Three imports).
+// Pure TS leaf (no React or Remotion imports).
 import type {ScriptVisual} from '../schema';
 import type {ThemeName} from '../themes';
 import type {VisualType} from './registry';
@@ -15,7 +15,7 @@ export type CatalogVariant<T extends VisualType> = {
   label: string;
   visual: Extract<ScriptVisual, {type: T}>;
   narration: string;
-  mode?: '2d' | '3d';
+  layout?: 'whiteboard' | 'slides';
   theme?: ThemeName;
   dir?: 'ltr' | 'rtl';
   focus?: CatalogFocusCue[];

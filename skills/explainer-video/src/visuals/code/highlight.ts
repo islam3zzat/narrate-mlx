@@ -1,4 +1,4 @@
-// Syntax colouring for the `code` visual. Pure (no React, remotion or three): Shiki's synchronous core with the JavaScript
+// Syntax colouring for the `code` visual. Pure (no React or remotion): Shiki's synchronous core with the JavaScript
 // regex engine (no WASM), only the grammars of CODE_LANGUAGES, and one theme per active ThemeSpec palette.
 import {createHighlighterCoreSync, type ThemeRegistration, type HighlighterCore} from 'shiki/core';
 import {createJavaScriptRegexEngine} from 'shiki/engine/javascript';

@@ -78,12 +78,10 @@ class GoldenGatePlanTests(unittest.TestCase):
         self.assertEqual((kind, types, vids), ("data", [], []))
         self.assertEqual(golden_gate.cmd_args(kind, types, vids), ["compare", "--type", "-"])
 
-    def test_needs_verify_seq_flags_three_scene_chrome_svg_and_view3d(self):
+    def test_needs_verify_seq_flags_scene_chrome_and_svg(self):
         for p in (
-            EV + "src/three/Scene3D.tsx",
             EV + "src/SceneChrome.tsx",
             EV + "src/visuals/svg/View2D.tsx",
-            EV + "src/visuals/surface3d/View3D.tsx",
         ):
             self.assertTrue(golden_gate.needs_verify_seq([p]), p)
         self.assertFalse(golden_gate.needs_verify_seq([EV + "src/visuals/chart/View2D.tsx"]))
