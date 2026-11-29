@@ -28,6 +28,9 @@ export type CatalogVariant<T extends VisualType> = {
   figureAsset?: string;
 };
 
+/** Any visual type's variant (a union over the types, so each member keeps its own `visual` shape). */
+export type AnyCatalogVariant = {[K in VisualType]: CatalogVariant<K>}[VisualType];
+
 export type CatalogEntry<T extends VisualType> = {
   type: T;
   title: string;

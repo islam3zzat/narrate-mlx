@@ -58,7 +58,7 @@ def pick_scenes(workdir: Path, wanted: list[str]) -> list[dict]:
         vid, sid = w.split("/", 1)
         sc = next((s for s in scripts[vid]["scenes"] if s["id"] == sid), None)
         if sc is None:
-            ex.die(f"no scene {w}")
+            ex.die(f"no scene {w}", code="not_found")
         out.append({"id": f"{vid}__{sid}", "text": say(sc["narration"]), "narration": sc["narration"]})
     return out
 
@@ -68,9 +68,9 @@ def run(cmd: list[str], payload: dict) -> dict:
     try:
         r = ex.run_guarded(cmd, stdin=json.dumps(payload), timeout=timeout, capture=True, capture_stderr=False)  # stderr streams live
     except subprocess.TimeoutExpired:
-        ex.die(f"{Path(cmd[-1]).name} timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)")
+        ex.die(f"{Path(cmd[-1]).name} timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)", code="tts_failed")
     if r.returncode != 0:
-        ex.die(f"{Path(cmd[-1]).name} failed (exit {r.returncode})")
+        ex.die(f"{Path(cmd[-1]).name} failed (exit {r.returncode})", code="tts_failed")
     return json.loads(r.stdout)
 
 
@@ -95,7 +95,7 @@ def main() -> None:
     keys = only or [k for k, v in CANDIDATES.items() if a.gender == "both" or v[4] in (a.gender, "both")]
     bad = [k for k in keys if k not in CANDIDATES]
     if bad:
-        ex.die(f"unknown candidate(s) {bad}; see --list")
+        ex.die(f"unknown candidate(s) {bad}; see --list", code="usage")
     out = (a.out or wd / "out/ab").resolve()
     scenes = pick_scenes(wd, a.scenes.split(","))
     speak = ex.find_speak()

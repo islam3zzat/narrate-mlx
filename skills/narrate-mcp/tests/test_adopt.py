@@ -18,6 +18,8 @@ import support
 import jobs
 import jobsup
 import policy
+import artifacts
+import procid
 import runner
 import server
 from jobs import JobState as S
@@ -90,7 +92,7 @@ class AdoptCase(support.TempHome, unittest.IsolatedAsyncioTestCase):
 
     def sup_alive(self, jid):
         c = self.store.load(jid)["child"]
-        return runner.identity_matches(c["pid"], c["started"], c["pgid"])
+        return procid.identity_matches(c["pid"], c["started"], c["pgid"])
 
     async def finish(self, svc, jid, timeout=30):
         end = time.monotonic() + timeout
@@ -129,7 +131,7 @@ class AdoptCase(support.TempHome, unittest.IsolatedAsyncioTestCase):
             sup = jobsup.read_sup(jd)
             time.sleep(0.05)
         self.assertIsNotNone(sup)
-        started = runner.ps_started(sup["pid"])
+        started = procid.ps_started(sup["pid"])
         child = {"pid": sup["pid"], "pgid": sup["pgid"], "started": started, "sup": True}
         self.store.save({**self.store.load(jid_rec["id"]), "child": child})
         return child
@@ -141,14 +143,14 @@ class Adoption(AdoptCase):
         rec = self.store.load(jid)
         self.assertEqual(rec["state"], "running")                      # nobody wrote anything for it
         self.assertTrue(self.sup_alive(jid))                           # supervisor and CLI survived the server
-        self.assertFalse(runner.alive(rec["owner"]["pid"], rec["owner"]["started"]))
+        self.assertFalse(procid.alive(rec["owner"]["pid"], rec["owner"]["started"]))
         svc = await self.server_as()
         self.assertIn(jid, svc._adopted)
         r = await self.finish(svc, jid)
         job = sc(r)["job"]
         self.assertEqual(job["state"], "succeeded", job)
         wav = Path(job["artifacts"][0]["path"])
-        self.assertIsNotNone(runner.verify_wav(self.jd(jid), wav))      # re-verified by the adopter
+        self.assertIsNotNone(artifacts.verify_wav(self.jd(jid), wav))      # re-verified by the adopter
         self.assertEqual(r.content[1].type, "resource_link")
         self.assertIn("continued after the previous client closed", r.content[0].text)
         done = self.store.load(jid)
@@ -302,7 +304,7 @@ class Cancel(AdoptCase):
         third = await self.server_as(b)
         [jid] = await self.owner("slow", 0, "kill")
         rec = self.store.load(jid)
-        self.store.save({**rec, "owner": {"pid": a.pid, "started": runner.ps_started(a.pid)}})   # another live server holds it, but nobody watches
+        self.store.save({**rec, "owner": {"pid": a.pid, "started": procid.ps_started(a.pid)}})   # another live server holds it, but nobody watches
         task = asyncio.create_task(third.job_cancel(jid))
         pgid = rec["child"]["pgid"]
         self.assertTrue(await until(lambda: group_gone(pgid) and jobsup.read_exit(self.jd(jid)) is not None, 6), "the supervisor ignored the marker")
@@ -319,7 +321,7 @@ class Cancel(AdoptCase):
         svc = await self.server_as(a)
         rec = self.plant("running", {"pid": self.dead_pid(), "started": "x"})
         child = self.start_supervisor(rec, sleep_cli(60, 0, "--pidfile", str(self.home / "cli.pid")))
-        self.store.save({**self.store.load(rec["id"]), "owner": {"pid": a.pid, "started": runner.ps_started(a.pid)},
+        self.store.save({**self.store.load(rec["id"]), "owner": {"pid": a.pid, "started": procid.ps_started(a.pid)},
                          "child": {**child, "started": LONG}})          # recorded start time does not match: no signal may be sent
         sent = []
         with mock.patch.object(os, "kill", lambda *a_: sent.append(a_)):
@@ -334,7 +336,7 @@ class Cancel(AdoptCase):
     async def test_queued_job_of_another_live_server_is_cancelled_through_its_record(self):
         a = self.stand_in()
         svc = await self.server_as()
-        rec = self.plant("queued", {"pid": a.pid, "started": runner.ps_started(a.pid)})
+        rec = self.plant("queued", {"pid": a.pid, "started": procid.ps_started(a.pid)})
         r = await svc.job_cancel(rec["id"])
         self.assertEqual(sc(r)["job"]["state"], "cancelled")
         r = await svc.job_cancel(rec["id"])                             # idempotent
@@ -378,8 +380,8 @@ class DeadSupervisor(AdoptCase):
                                   stdout=subprocess.PIPE, text=True, start_new_session=True)
         self.procs.append(leader)
         member = int(leader.stdout.readline())
-        started = runner.ps_started(leader.pid)
-        later = runner.lstart_epoch(started) + 5                        # a recorded start later than the member's: not provably ours
+        started = procid.ps_started(leader.pid)
+        later = procid.lstart_epoch(started) + 5                        # a recorded start later than the member's: not provably ours
         fake = time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(later))
         os.kill(leader.pid, signal.SIGKILL)
         leader.wait()
@@ -417,9 +419,9 @@ class Liveness(AdoptCase):
         rec = self.plant("running", {"pid": self.dead_pid(), "started": "x"}, kind="render", params={"project": "demo"})
         child = self.start_supervisor(rec, sleep_cli(60, 0))
         rec = self.store.load(rec["id"])
-        self.assertEqual(jobs.project_claim([rec], "demo", runner.alive, runner.identity_matches)["id"], rec["id"])
-        self.assertIsNone(jobs.project_claim([rec], "demo", runner.alive))                          # owner-only view: orphan
-        self.assertIsNone(jobs.project_claim([rec], "other", runner.alive, runner.identity_matches))
+        self.assertEqual(jobs.project_claim([rec], "demo", procid.alive, procid.identity_matches)["id"], rec["id"])
+        self.assertIsNone(jobs.project_claim([rec], "demo", procid.alive))                          # owner-only view: orphan
+        self.assertIsNone(jobs.project_claim([rec], "other", procid.alive, procid.identity_matches))
         svc = await self.server_as(start=False)
         svc.preflight()
         self.assertEqual((await svc.project_claim("demo"))["id"], rec["id"])
@@ -491,13 +493,13 @@ class PsEnvironment(unittest.TestCase):
             seen.append(kw.get("env"))
             return real(*a, **kw)
 
-        with mock.patch.object(runner.subprocess, "run", spy):
-            runner.ps_started(os.getpid())
-            runner._ps_table()
+        with mock.patch.object(procid.subprocess, "run", spy):
+            procid.ps_started(os.getpid())
+            procid.ps_table()
         self.assertEqual(len(seen), 2)
         for env in seen:
             self.assertEqual((env["LC_ALL"], env["TZ"]), ("C", "UTC"))
-        self.assertEqual(jobsup.PS_ENV["TZ"], "UTC")
+        self.assertEqual(procid.PS_ENV["TZ"], "UTC")
 
     def test_start_time_does_not_depend_on_the_callers_time_zone_and_old_local_records_still_match(self):
         p = subprocess.Popen(["/bin/sleep", "30"])
@@ -505,17 +507,17 @@ class PsEnvironment(unittest.TestCase):
         try:
             os.environ["TZ"] = "Asia/Tokyo"
             time.tzset()
-            cur = runner.ps_started(p.pid)
-            epoch = runner.lstart_epoch(cur)
+            cur = procid.ps_started(p.pid)
+            epoch = procid.lstart_epoch(cur)
             self.assertAlmostEqual(epoch, time.time(), delta=5)
             local = time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(epoch))   # what a server without the pin recorded
             self.assertNotEqual(local, cur)
-            self.assertTrue(runner.same_start(local, cur))
-            self.assertTrue(runner.alive(p.pid, local))
-            self.assertFalse(runner.same_start(LONG, cur))
-            self.assertFalse(runner.same_start(None, cur))
-            self.assertFalse(runner.same_start("garbage", cur))
-            self.assertTrue(runner.identity_matches(p.pid, local))
+            self.assertTrue(procid.same_start(local, cur))
+            self.assertTrue(procid.alive(p.pid, local))
+            self.assertFalse(procid.same_start(LONG, cur))
+            self.assertFalse(procid.same_start(None, cur))
+            self.assertFalse(procid.same_start("garbage", cur))
+            self.assertTrue(procid.identity_matches(p.pid, local))
         finally:
             if old_tz is None:
                 os.environ.pop("TZ", None)
@@ -535,7 +537,7 @@ class AdoptedExplainer(RenderCase):
             self.assertTrue(await until(lambda: ((self.svc.store.load(jid) or {}).get("progress") or {}).get("done") == 5, 10))
         rec = self.svc.store.load(jid)                                  # the client closed: detached
         self.assertEqual(rec["state"], "running")
-        self.assertTrue(runner.identity_matches(rec["child"]["pid"], rec["child"]["started"], rec["child"]["pgid"]))
+        self.assertTrue(procid.identity_matches(rec["child"]["pid"], rec["child"]["started"], rec["child"]["pgid"]))
         dead = subprocess.Popen(["/usr/bin/true"])
         dead.wait()
         self.svc.store.save({**rec, "owner": {"pid": dead.pid, "started": "x"}})   # the server that started it is gone
@@ -574,7 +576,7 @@ class ReviewRegressions(AdoptCase):
                                      {"v": 1, "code": 0, "signal": None, "timed_out": False, "cancelled": False, "finished": time.time()})
             return False
 
-        with mock.patch.object(runner, "identity_matches", fake_identity):
+        with mock.patch.object(procid, "identity_matches", fake_identity):
             status = svc._probe(rec)
         self.assertEqual(order, ["sup"])
         self.assertEqual(status, jobs.STATUS_FINALIZE)
@@ -623,7 +625,7 @@ class ReviewRegressions(AdoptCase):
         self.store.save(rec)
         # Swap owner to a live stand-in on disk before old runner's _observe commits a stage change
         standin = self.stand_in()
-        new_owner = {"pid": standin.pid, "started": runner.ps_started(standin.pid)}
+        new_owner = {"pid": standin.pid, "started": procid.ps_started(standin.pid)}
         self.store.compare_and_swap(jid, lambda _: True, lambda c: {**c, "owner": new_owner})
         r = runner.JobRunner(self.store, lambda _: None, env={}, lock_dir=self.base, poll_s=0.05, grace_s=0.5)
         sup = runner.Sup(child["pid"], child["pgid"], child["started"], child["deadline"])
@@ -631,7 +633,7 @@ class ReviewRegressions(AdoptCase):
         stale_rec = {**rec, "state": "waiting_lock", "stage": "starting"}
         fin = await r.resume(stale_rec, runner.CancelToken())
         self.assertEqual(fin["owner"], new_owner)
-        self.assertTrue(runner.identity_matches(child["pid"], child["started"], child["pgid"]))
+        self.assertTrue(procid.identity_matches(child["pid"], child["started"], child["pgid"]))
         self.assertEqual(self.store.load(jid)["owner"], new_owner)
 
     async def test_await_exit_wakes_when_sup_pid_reused_by_new_group_leader(self):

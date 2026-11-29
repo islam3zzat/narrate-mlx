@@ -41,7 +41,7 @@ def read_map(p: Path) -> dict:
     try:
         d = json.loads(p.read_text()) if p.exists() else {}
     except json.JSONDecodeError as e:
-        die(f"{p} is not valid JSON: {e}")
+        die(f"{p} is not valid JSON: {e}", code="script_invalid")
     return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str)}
 
 
@@ -86,13 +86,13 @@ def _speak_kokoro(text: str, out: Path | None = None) -> None:
         try:
             r = run_guarded(cmd, stdin=text, timeout=timeout, capture=True)
         except subprocess.TimeoutExpired:
-            die(f"TTS timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)")
+            die(f"TTS timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)", code="tts_failed")
         if r.returncode == 0 and (out is None or out.exists()):
             return
         if attempt == 1 and re.search(r"No module named|ModuleNotFoundError|No such file|Failed to spawn", r.stderr or ""):
             sync_uv_env(speak)
             continue
-        die(f"TTS failed:\n{(r.stderr or '').strip()[-800:]}")
+        die(f"TTS failed:\n{(r.stderr or '').strip()[-800:]}", code="tts_failed")
 
 
 def cmd_pronounce(a) -> None:
@@ -101,7 +101,7 @@ def cmd_pronounce(a) -> None:
     if synth_out is not None:
         text = " ".join(x for x in (a.word, a.spoken) if x)
         if not text:
-            die('usage: explainer.py pronounce --synth-out FILE.wav "<text to speak>"')
+            die('usage: explainer.py pronounce --synth-out FILE.wav "<text to speak>"', code="usage")
         _speak_kokoro(text, Path(synth_out).expanduser().resolve())
         print(f"wrote {synth_out}")
         return
@@ -120,18 +120,18 @@ def cmd_pronounce(a) -> None:
                     print(f"  {k} -> {v}")
         return
     if not a.word:
-        die("usage: explainer.py pronounce <word> \"<spoken form>\" [--project --workdir DIR]   |   --remove <word>   |   --list   |   --synth-out FILE.wav \"<text>\"")
+        die("usage: explainer.py pronounce <word> \"<spoken form>\" [--project --workdir DIR]   |   --remove <word>   |   --list   |   --synth-out FILE.wav \"<text>\"", code="usage")
     with _locked(target):    # read-modify-write of one map: two writers must not lose each other's entry
         data = read_map(target)
         previous = data.get(a.word)
         if a.remove:
             if data.pop(a.word, None) is None:
-                die(f"'{a.word}' is not in {target}")
+                die(f"'{a.word}' is not in {target}", code="not_found")
             if not as_json:
                 print(f"removed {a.word} from {target}")
         else:
             if not a.spoken:
-                die("give the spoken form, e.g.  explainer.py pronounce PKCE pixie")
+                die("give the spoken form, e.g.  explainer.py pronounce PKCE pixie", code="usage")
             data[a.word] = a.spoken
             if not as_json:
                 print(f"saved: {a.word} -> {a.spoken}  ({target})")

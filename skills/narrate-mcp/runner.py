@@ -13,56 +13,32 @@ skills/speak/heavylock.py. `hf_model_cached` is a read-only copy of the check in
 from __future__ import annotations
 
 import asyncio
-import calendar
 import contextlib
 import json
 import os
 import re
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import time
-import wave
 from dataclasses import dataclass
 from pathlib import Path
-from struct import error as struct_error
 from typing import Any, Awaitable, Callable, Mapping
 
 import jobs
 import jobsup
 import policy
+import safefs
 from jobs import JobState as S
 from policy import ExplainerJobParams, SpeakParams
+from artifacts import VALID_ARTIFACT_KINDS, verify_project_artifact, verify_wav
+from lockwatch import holder_relation, preflight_lock_dir
+from procid import alive, identity_matches, lstart_epoch, pgid_of, ps_started, ps_table
 
 MAX_LOG_BYTES = jobsup.MAX_LOG_BYTES  # stderr.log never grows past this (the supervisor drops the rest of the stream)
 SUP_START_WAIT_S = 2.0           # how long spawn() waits for the supervisor's sup.json
 TAIL_BYTES = 2048                # what may reach error.detail
-MAX_WAV_BYTES = 200 * 1024 * 1024
-MIN_WAV_BYTES = 44
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MIN_PNG_BYTES = 67
-MAX_PNG_BYTES = 50 * 1024 * 1024
-MAX_PNG_DIM = 8192   # width and height limit for embedding: ffmpeg decodes the whole bitmap (60000x60000 is ~14 GB of RGBA)
-
-
-class EmbedRefused(Exception):
-    """The PNG is not embedded because its header claims impossible or unsafe dimensions. `code` is a typed error code."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code, self.message = code, message
-
-
-def png_dimensions(raw: bytes) -> tuple[int, int] | None:
-    """(width, height) from the IHDR chunk, which must directly follow the 8-byte signature; None when it is not there."""
-    if len(raw) < 24 or not raw.startswith(PNG_MAGIC) or raw[8:12] != b"\x00\x00\x00\x0d" or raw[12:16] != b"IHDR":
-        return None
-    return int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
-MIN_MP4_BYTES = 128
-MAX_MP4_BYTES = 2 * 1024 * 1024 * 1024
-MAX_DOC_BYTES = 20 * 1024 * 1024
 EVENTS_READ_CAP = 512 * 1024
 MAX_ARTIFACTS = 64
 DEFAULT_TIMEOUT_S = 900
@@ -84,7 +60,6 @@ REQUIRED_DELIVERABLES: dict[str, frozenset[str]] = {
     "review": frozenset({"contact-sheet"}),
     "verify": frozenset(),
 }
-VALID_ARTIFACT_KINDS = frozenset({"mp4", "png", "contact-sheet", "wav", "json", "md"})
 KOKORO_REPO = "mlx-community/Kokoro-82M-bf16"  # skills/speak/speak.py MODELS["kokoro"][0]
 
 ERROR_MESSAGES = {
@@ -149,133 +124,6 @@ def hf_model_cached(environ: Mapping[str, str], home: Path, repo_id: str = KOKOR
         return False
 
 
-# ---- process identity ----
-
-PS = "/bin/ps"
-PS_ENV = {"LC_ALL": "C", "TZ": "UTC", "PATH": "/usr/bin:/bin"}   # `ps` prints lstart in the caller's locale and zone: pin both
-
-
-def run_ps(args: list[str], timeout: float = 3) -> str:
-    """Output of absolute /bin/ps with a pinned environment (LC_ALL=C, TZ=UTC): the text of `lstart` must not depend on
-    which locale or time zone the server that wrote a record, or the one that reads it, happens to run in."""
-    try:
-        return subprocess.run([PS, *args], capture_output=True, text=True, timeout=timeout, env=PS_ENV).stdout
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-
-
-def ps_started(pid: int) -> str | None:
-    """The process start time as `ps` prints it (C locale, UTC), or None when the pid does not exist."""
-    try:
-        out = run_ps(["-o", "lstart=", "-p", str(int(pid))]).strip()
-    except (ValueError, OverflowError):
-        return None
-    return out or None
-
-
-def lstart_epoch(lstart: str | None, utc: bool = True) -> float | None:
-    """`ps -o lstart=` text as epoch seconds (UTC since this module pins TZ; `utc=False` reads a record written by a
-    server that did not, in local time), or None if it does not parse."""
-    if not lstart:
-        return None
-    try:
-        t = time.strptime(" ".join(lstart.split()), "%a %b %d %H:%M:%S %Y")
-        return float(calendar.timegm(t)) if utc else time.mktime(t)
-    except (ValueError, OverflowError):
-        return None
-
-
-def same_start(recorded: str | None, current: str | None) -> bool:
-    """`current` (from ps_started now) is the start time `recorded` names. Records written before ps was pinned hold a
-    local-time string: accept those when they denote the same instant, so a live server is never judged dead by a format change."""
-    if not recorded or not current:
-        return False
-    if recorded == current:
-        return True
-    now = lstart_epoch(current)
-    return now is not None and any(lstart_epoch(recorded, utc) == now for utc in (True, False))
-
-
-def alive(pid: int, started: str | None) -> bool:
-    """True when `pid` exists and (when we know it) started at `started`: a reused pid has a different start time."""
-    now = ps_started(pid)
-    if now is None:
-        return False
-    return started is None or same_start(started, now)
-
-
-def _pgid(pid: int) -> int | None:
-    try:
-        return os.getpgid(pid)
-    except (ProcessLookupError, PermissionError, OverflowError):
-        return None
-
-
-# ---- the heavy lock, observed read-only ----
-
-def read_holder(lock_file: Path) -> dict | None:
-    """The holder record speak/explainer wrote into heavy.lock (`{"pid":..,"label":..,"started":..}`), or None.
-    A plain read: never flock (taking the lock to look would race the real holders and change who waits)."""
-    try:
-        fd = os.open(lock_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
-            return None
-        info = json.loads(os.pread(fd, 4096, 0).decode("utf-8"))
-    except (OSError, ValueError):
-        return None
-    finally:
-        os.close(fd)
-    if isinstance(info, dict) and isinstance(info.get("pid"), int) and not isinstance(info["pid"], bool) and info["pid"] > 0:
-        return info
-    return None
-
-
-def holder_relation(lock_file: Path, pgid: int) -> str:
-    """'ours' when the recorded holder is in our child's process group, 'other' when it is another live process that
-    plausibly holds the lock, 'none' otherwise. A record is stale (-> 'none') when its pid is dead, or alive but started
-    AFTER the record was written (a reused pid): a real holder's process always starts before it writes its record.
-    Coupled to the unversioned holder format of skills/speak/heavylock.py (guarded by a test that reads a real holder)."""
-    info = read_holder(lock_file)
-    if info is None:
-        return "none"
-    g = _pgid(info["pid"])
-    if g is None:
-        return "none"  # stale record of a dead process
-    if g == pgid:
-        return "ours"
-    written, began = info.get("started"), lstart_epoch(ps_started(info["pid"]))
-    if isinstance(written, (int, float)) and not isinstance(written, bool) and began is not None and began > written + 1:
-        return "none"  # the pid now belongs to a process that did not exist when the record was written
-    return "other"
-
-
-def lock_holder_in_group(lock_file: Path, pgid: int) -> bool:
-    return holder_relation(lock_file, pgid) == "ours"
-
-
-def preflight_lock_dir(lock_dir: Path) -> None:
-    """Same rule as heavylock.py: a real directory we own, closed to group/other writes. Raises OSError otherwise."""
-    lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    st = os.lstat(lock_dir)
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        raise OSError(f"{lock_dir} is not a directory owned by you and closed to group/other writes")
-
-
-def resolve_lock_dir(environ: Mapping[str, str], home: Path) -> Path:
-    """`$NARRATE_LOCK_DIR` from the server's own environment when set (absolute, no symlink, ours, closed to group/other
-    writes: the heavylock.py rule), else ~/.cache/narrate-mlx. Raises OSError/ValueError when unusable."""
-    raw = (environ.get("NARRATE_LOCK_DIR") or "").strip()
-    if raw and not os.path.isabs(raw):
-        raise ValueError(f"NARRATE_LOCK_DIR must be an absolute path (got {raw!r})")
-    d = Path(raw) if raw else home / ".cache/narrate-mlx"
-    preflight_lock_dir(d)
-    return d
-
-
 # ---- killing ----
 
 def _group_gone(pgid: int) -> bool:
@@ -313,14 +161,6 @@ async def _wait_group_gone(pgid: int, timeout_s: float) -> bool:
             return True
         await asyncio.sleep(0.05)
     return _group_gone(pgid)
-
-
-def identity_matches(pid: int, started: str | None, pgid: int | None = None) -> bool:
-    """True only when `pid` is provably the supervisor we recorded: a known start time that `ps` still reports for the
-    pid, and (when given) a pid that leads the group `pgid`. Unlike `alive`, an unknown start time proves nothing."""
-    if not started or pid <= 1 or (pgid is not None and (pgid != pid or _pgid(pid) != pgid)):
-        return False
-    return same_start(started, ps_started(pid))
 
 
 def write_cancel_marker(job_dir: Path | None) -> bool:
@@ -407,7 +247,7 @@ async def _await_exit(jd: Path, sup: Sup) -> dict | None:
         info = jobsup.read_exit(jd)
         if info is not None:
             return info
-        if _pgid(sup.pid) != sup.pgid:  # the supervisor is gone (its pid no longer leads its group)
+        if pgid_of(sup.pid) != sup.pgid:  # the supervisor is gone (its pid no longer leads its group)
             return jobsup.read_exit(jd)  # written just before it left, or never
         checks += 1
         if sup.started and checks % 40 == 0:   # every ~2 s: detect pid reuse by an unrelated group leader
@@ -419,14 +259,11 @@ async def _await_exit(jd: Path, sup: Sup) -> dict | None:
 def _log_tail(jd: Path) -> str:
     """The last TAIL_BYTES of stderr.log as text (untrusted; sanitized when it reaches error.detail)."""
     try:
-        fd = os.open(jd / "stderr.log", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = safefs.open_regular(jd / "stderr.log")
     except OSError:
         return ""
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
-            return ""
-        return os.pread(fd, TAIL_BYTES, max(0, st.st_size - TAIL_BYTES)).decode("utf-8", "replace")
+        return os.pread(fd, TAIL_BYTES, max(0, os.fstat(fd).st_size - TAIL_BYTES)).decode("utf-8", "replace")
     except OSError:
         return ""
     finally:
@@ -446,22 +283,12 @@ async def reap_orphan_child(rec: dict, grace_s: float = 5.0, job_dir: Path | Non
     child = rec.get("child")
     if not child or not isinstance(child.get("pid"), int) or not isinstance(child.get("pgid"), int) or not _identity_provable(rec):
         return False
-    if not alive(child["pid"], child["started"]) or _pgid(child["pid"]) != child["pgid"] or child["pgid"] != child["pid"]:
+    if not alive(child["pid"], child["started"]) or pgid_of(child["pid"]) != child["pgid"] or child["pgid"] != child["pid"]:
         return False
     if child.get("sup") is True:
         return await kill_supervised(Sup(child["pid"], child["pgid"], child["started"]), grace_s, job_dir)
     await kill_group(child["pgid"], grace_s)
     return True
-
-
-def _ps_table() -> list[tuple[int, int, int, str, str, str]]:
-    out = run_ps(["-axww", "-o", "pid=,pgid=,uid=,stat=,lstart=,command="], timeout=5)
-    rows = []
-    for line in out.splitlines():
-        parts = line.split(None, 9)  # pid pgid uid stat <5 lstart words> command
-        if len(parts) == 10 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
-            rows.append((int(parts[0]), int(parts[1]), int(parts[2]), parts[3], " ".join(parts[4:9]), parts[9]))
-    return rows
 
 
 def _is_supervisor_cmd(cmd: str) -> bool:
@@ -484,7 +311,7 @@ async def reap_unrecorded_child(rec: dict, job_dir: Path, grace_s: float = 5.0) 
     my_uid = os.getuid()
     needles = (str(job_dir / "out.wav"), str(job_dir / "events.ndjson"))
     stopped = 0
-    for pid, pgid, uid, st, lstart, cmd in await asyncio.to_thread(_ps_table):
+    for pid, pgid, uid, st, lstart, cmd in await asyncio.to_thread(ps_table):
         t = lstart_epoch(lstart)
         if (pid == pgid and pid > 1 and uid == my_uid and not st.startswith("Z")
                 and any(n in cmd for n in needles) and t is not None and t >= began - 2
@@ -507,7 +334,7 @@ async def reap_dead_supervisor_group(rec: dict, job_dir: Path) -> str:
     if sup is None or sup[0] <= 1 or sup[2] == os.getpgrp():
         return "left"
     pgid, since, my_uid = sup[2], lstart_epoch(sup[1]), os.getuid()
-    table = await asyncio.to_thread(_ps_table)
+    table = await asyncio.to_thread(ps_table)
     if any(pid == pgid and not st.startswith("Z") for pid, _, _, st, _, _ in table):   # a live process with the supervisor's pid exists
         return "left"
     members = [(pid, uid, lstart_epoch(ls), cmd) for pid, g, uid, st, ls, cmd in table if g == pgid and not st.startswith("Z")]
@@ -520,161 +347,6 @@ async def reap_dead_supervisor_group(rec: dict, job_dir: Path) -> str:
         os.killpg(pgid, signal.SIGKILL)
     await _wait_group_gone(pgid, 2.0)
     return "killed"
-
-
-# ---- artifact validation & embedding ----
-
-def _valid_wav_file(f: Any, size: int) -> bool:
-    head = f.read(12)
-    if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
-        return False
-    f.seek(0)
-    try:
-        with wave.open(f) as w:  # read-only header parse; the position afterwards is the start of the sample data
-            frame_bytes = w.getnchannels() * w.getsampwidth()
-            return (1 <= w.getnchannels() <= 2 and 1 <= w.getsampwidth() <= 4 and 8000 <= w.getframerate() <= 192000
-                    and w.getnframes() > 0 and f.tell() + w.getnframes() * frame_bytes <= size)
-    except (wave.Error, EOFError, struct_error, RuntimeError):
-        return False
-
-
-def verify_wav(job_dir: Path, path: Path | str) -> Path | None:
-    """The real path of a WAV that is safe to hand to a client, or None. It must live inside the real job dir, be a
-    regular file (lstat: a symlink is refused), 44 B .. 200 MB, and start with RIFF....WAVE."""
-    try:
-        real_dir = Path(os.path.realpath(job_dir))
-        p = Path(path)
-        st = os.lstat(p)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or not MIN_WAV_BYTES <= st.st_size <= MAX_WAV_BYTES:
-            return None
-        real = Path(os.path.realpath(p))
-        if real.parent != real_dir:
-            return None
-        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as f:
-            fst = os.fstat(f.fileno())
-            if (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev):
-                return None
-            ok = _valid_wav_file(f, fst.st_size)
-        return real if ok else None
-    except (OSError, ValueError, OverflowError):
-        return None
-
-
-def _no_symlinks_under(real_root: Path, real_target: Path, raw_path: Path, workdir: Path | None = None) -> bool:
-    if not real_target.is_relative_to(real_root) or real_target == real_root:
-        return False
-    if raw_path.is_absolute():
-        if stat.S_ISLNK(os.lstat(raw_path).st_mode):
-            return False
-        for base in (workdir, real_root):
-            if base is not None and raw_path.is_relative_to(base):
-                cur_raw = base
-                for part in raw_path.relative_to(base).parts:
-                    cur_raw = cur_raw / part
-                    if stat.S_ISLNK(os.lstat(cur_raw).st_mode):
-                        return False
-    cur = real_root
-    for part in real_target.relative_to(real_root).parts:
-        cur = cur / part
-        if stat.S_ISLNK(os.lstat(cur).st_mode):
-            return False
-    return True
-
-
-def verify_project_artifact(workdir: Path, kind: str, path: Path | str) -> Path | None:
-    """Re-verify an explainer-video artifact inside `workdir`: no symlinks or hardlinks, owned by us, valid header/size."""
-    if kind not in VALID_ARTIFACT_KINDS:
-        return None
-    try:
-        real_wd = Path(os.path.realpath(workdir))
-        p = Path(path)
-        if not p.is_absolute():
-            return None
-        st = os.lstat(p)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink > 1:
-            return None
-        real = Path(os.path.realpath(p))
-        if not _no_symlinks_under(real_wd, real, p, workdir):
-            return None
-        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
-            fst = os.fstat(f.fileno())
-            if (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev) or fst.st_nlink > 1:
-                return None
-            sz = fst.st_size
-            if kind == "wav":
-                ok = MIN_WAV_BYTES <= sz <= MAX_WAV_BYTES and _valid_wav_file(f, sz)
-            elif kind == "mp4":
-                head = f.read(12)
-                ok = MIN_MP4_BYTES <= sz <= MAX_MP4_BYTES and len(head) >= 12 and head[4:8] == b"ftyp"
-            elif kind in ("png", "contact-sheet"):
-                head = f.read(8)
-                ok = MIN_PNG_BYTES <= sz <= MAX_PNG_BYTES and head == PNG_MAGIC
-            elif kind == "json":
-                ok = 0 < sz <= MAX_DOC_BYTES
-                if ok and sz <= 5 * 1024 * 1024:
-                    json.loads(f.read(sz + 1).decode("utf-8"))
-            else:  # "md"
-                ok = 0 < sz <= MAX_DOC_BYTES
-        return real if ok else None
-    except (OSError, ValueError, OverflowError, UnicodeDecodeError):
-        return None
-
-
-def _find_ffmpeg(environ: Mapping[str, str] | None = None) -> str | None:
-    ff = shutil.which("ffmpeg", path=(environ or os.environ).get("PATH"))
-    if ff:
-        return ff
-    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
-            return cand
-    return None
-
-
-def embed_png(path: Path, *, max_bytes: int = policy.EMBED_PNG_MAX_BYTES,
-              environ: Mapping[str, str] | None = None) -> bytes | None:
-    """Read a verified PNG and downscale via ffmpeg pipe if over `max_bytes`. Returns <= max_bytes PNG bytes or None.
-    Raises EmbedRefused (typed) when the IHDR is missing, zero or over MAX_PNG_DIM in either direction (checked before ffmpeg)."""
-    try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink > 1 or not MIN_PNG_BYTES <= st.st_size <= MAX_PNG_BYTES:
-            return None
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
-            fst = os.fstat(f.fileno())
-            if (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev):
-                return None
-            raw = f.read(MAX_PNG_BYTES + 1)
-    except OSError:
-        return None
-    if len(raw) > MAX_PNG_BYTES or not raw.startswith(PNG_MAGIC):
-        return None
-    dims = png_dimensions(raw)   # decided from the header alone, before anything decodes the image
-    if dims is None:
-        raise EmbedRefused("internal", "The PNG has no valid IHDR header chunk.")
-    if dims[0] == 0 or dims[1] == 0:
-        raise EmbedRefused("internal", "The PNG header claims a zero width or height.")
-    if dims[0] > MAX_PNG_DIM or dims[1] > MAX_PNG_DIM:
-        raise EmbedRefused("too_large", f"The PNG is {dims[0]}x{dims[1]} pixels; images over {MAX_PNG_DIM}x{MAX_PNG_DIM} are not embedded.")
-    if len(raw) <= max_bytes:
-        return raw
-    ff = _find_ffmpeg(environ)
-    if not ff:
-        return None
-    for width in (1280, 960, 720, 480, 360):
-        try:
-            r = subprocess.run(
-                [ff, "-v", "error", "-y", "-f", "png_pipe", "-i", "pipe:0",
-                 "-vf", f"scale='min({width},iw)':-2", "-c:v", "png", "-compression_level", "9",
-                 "-f", "image2pipe", "pipe:1"],
-                input=raw, capture_output=True, timeout=20, check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if r.returncode == 0 and r.stdout.startswith(PNG_MAGIC) and len(r.stdout) <= max_bytes:
-            return r.stdout
-    return None
 
 
 # ---- running a job ----
@@ -722,18 +394,16 @@ class _EventsTailer:
     def read(self, *, final: bool = False) -> list[dict[str, Any]]:
         if self.offset < self.cap:
             try:
-                fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                fd = safefs.open_regular(self.path)
             except OSError:
                 fd = -1
             if fd >= 0:
                 try:
-                    st = os.fstat(fd)
-                    if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
-                        to_read = self.cap - self.offset
-                        os.lseek(fd, self.offset, os.SEEK_SET)
-                        chunk = os.read(fd, to_read)
-                        self.offset += len(chunk)
-                        self.buf += chunk
+                    to_read = self.cap - self.offset
+                    os.lseek(fd, self.offset, os.SEEK_SET)
+                    chunk = os.read(fd, to_read)
+                    self.offset += len(chunk)
+                    self.buf += chunk
                 except OSError:
                     pass
                 finally:

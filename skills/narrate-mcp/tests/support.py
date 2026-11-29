@@ -15,6 +15,7 @@ REPO = PKG.parent.parent
 sys.path.insert(0, str(PKG))
 
 import jobs  # noqa: E402
+import procid  # noqa: E402
 import runner  # noqa: E402
 import server  # noqa: E402
 
@@ -54,7 +55,7 @@ class TempHome(unittest.TestCase):
         for jid in store.ids():
             child = (store.load(jid) or {}).get("child") or {}
             pid, pgid = child.get("pid"), child.get("pgid")
-            if child.get("sup") is True and isinstance(pid, int) and pgid == pid and runner.identity_matches(pid, child.get("started"), pgid):
+            if child.get("sup") is True and isinstance(pid, int) and pgid == pid and procid.identity_matches(pid, child.get("started"), pgid):
                 try:
                     os.killpg(pgid, signal.SIGKILL)
                 except OSError:

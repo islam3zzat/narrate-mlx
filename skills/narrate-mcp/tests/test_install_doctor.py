@@ -1,4 +1,5 @@
 """Security and QA tests for T-011: scripts/mcp_config.py, install.sh, uninstall.sh, and probe.py."""
+import errno
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import support
 
@@ -93,33 +95,133 @@ class McpConfigTests(unittest.TestCase):
         self.assertEqual(after["mcpServers"]["other"], {"command": "node", "args": ["srv.js"]})
         self.assertEqual(len(list(cfg.parent.glob("claude_desktop_config.json.bak.*"))), 2)
 
-    def test_security_refuses_symlinks_hardlinks_oversized_and_invalid_json(self):
+    def _cfg_module(self):
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            import mcp_config
+        finally:
+            sys.path.pop(0)
+        return mcp_config
+
+    def assert_rejected(self, args, expect, *paths):
+        """The CLI exits 1 with an `error:` line naming the reason, and every given path is byte-identical afterwards."""
+        before = {p: (p.read_bytes() if p.is_file() and not p.is_symlink() else None) for p in paths}
+        r = self.run_cfg(*args)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error:", r.stderr)
+        self.assertIn(expect, r.stderr)
+        for p, raw in before.items():
+            if raw is not None:
+                self.assertEqual(p.read_bytes(), raw)
+
+    def _install(self, cfg):
+        return ("desktop-install", "--repo", str(REPO), "--uv", "uv", "--config", str(cfg))
+
+    def test_rejects_symlinked_config_for_every_command(self):
         outside = self.tmp / "outside.json"
         outside.write_text("{}", encoding="utf-8")
-
-        # Symlinked file
         sym = self.tmp / "sym.json"
         os.symlink(outside, sym)
-        self.assertNotEqual(self.run_cfg("desktop-install", "--repo", str(REPO), "--uv", "uv", "--config", str(sym)).returncode, 0)
-        self.assertNotEqual(self.run_cfg("desktop-uninstall", "--repo", str(REPO), "--config", str(sym)).returncode, 0)
-        self.assertNotEqual(self.run_cfg("claude-status", "--repo", str(REPO), "--claude-config", str(sym)).returncode, 0)
+        for args in (self._install(sym),
+                     ("desktop-uninstall", "--repo", str(REPO), "--config", str(sym)),
+                     ("desktop-status", "--repo", str(REPO), "--config", str(sym)),
+                     ("claude-status", "--repo", str(REPO), "--claude-config", str(sym)),
+                     ("claude-owns-repo", "--repo", str(REPO), "--claude-config", str(sym))):
+            with self.subTest(args[0]):
+                self.assert_rejected(args, "symlink", outside)
 
-        # Symlinked parent directory
+    def test_rejects_symlinked_parent_directory(self):
         real_dir = self.tmp / "real_dir"
         real_dir.mkdir()
-        link_dir = self.tmp / "link_dir"
-        os.symlink(real_dir, link_dir)
-        self.assertNotEqual(self.run_cfg("desktop-install", "--repo", str(REPO), "--uv", "uv", "--config", str(link_dir / "cfg.json")).returncode, 0)
+        os.symlink(real_dir, self.tmp / "link_dir")
+        self.assert_rejected(self._install(self.tmp / "link_dir" / "cfg.json"), "symlink")
+        self.assertEqual(list(real_dir.iterdir()), [])
 
-        # Hardlink
+    def test_rejects_hardlinked_config(self):
+        outside = self.tmp / "outside.json"
+        outside.write_text("{}", encoding="utf-8")
         hard = self.tmp / "hard.json"
         os.link(outside, hard)
-        self.assertNotEqual(self.run_cfg("desktop-install", "--repo", str(REPO), "--uv", "uv", "--config", str(hard)).returncode, 0)
+        self.assert_rejected(self._install(hard), "single-link", outside, hard)
+        self.assertEqual(list(self.tmp.glob("*.bak.*")), [])
 
-        # Oversized config (> 2 MB)
+    def test_rejects_oversized_config(self):
         big = self.tmp / "big.json"
         big.write_bytes(b"{" + b" " * (2 * 1024 * 1024 + 10) + b"}")
-        self.assertNotEqual(self.run_cfg("desktop-install", "--repo", str(REPO), "--uv", "uv", "--config", str(big)).returncode, 0)
+        self.assert_rejected(self._install(big), "exceeds", big)
+
+    def test_rejects_invalid_json_shapes_without_touching_the_file(self):
+        cases = {
+            "not-json": ("{nope", "not valid"),
+            "invalid-utf8": (b"{\"a\": \"\xff\"}", "not valid"),
+            "duplicate-keys": ('{"mcpServers": {}, "mcpServers": {}}', "duplicate JSON key"),
+            "nan": ('{"v": NaN, "mcpServers": {}}', "non-finite"),
+            "infinity": ('{"v": Infinity, "mcpServers": {}}', "non-finite"),
+            "neg-infinity": ('{"v": -Infinity, "mcpServers": {}}', "non-finite"),
+            "overflow-1e400": ('{"v": 1e400, "mcpServers": {}}', "non-finite"),
+            "top-level-array": ("[]", "JSON object"),
+            "mcpservers-not-object": ('{"mcpServers": []}', "mcpServers must be a JSON object"),
+            "too-deep": ('{"a":' * 1500 + "1" + "}" * 1500, "JSON"),
+        }
+        for label, (body, expect) in cases.items():
+            with self.subTest(label):
+                path = self.tmp / f"{label}.json"
+                path.write_bytes(body if isinstance(body, bytes) else body.encode("utf-8"))
+                self.assert_rejected(self._install(path), expect, path)
+                self.assertEqual(list(self.tmp.glob(f"{label}.json.bak.*")), [])
+
+    def test_rejects_foreign_owner(self):
+        mcp_config = self._cfg_module()
+        cfg = self.tmp / "owned.json"
+        cfg.write_text("{}", encoding="utf-8")
+        self.assertIsNotNone(mcp_config._read_json_config(cfg))   # control: ours is accepted
+        real_uid = os.getuid()
+        with mock.patch.object(mcp_config.os, "getuid", return_value=real_uid + 1):
+            with self.assertRaisesRegex(mcp_config.ConfigError, "owned by you"):
+                mcp_config._read_json_config(cfg)
+            with self.assertRaisesRegex(mcp_config.ConfigError, "not a directory owned by you"):
+                mcp_config._ensure_safe_parent(self.tmp)
+
+    def test_restat_before_replace_rejects_swapped_config(self):
+        """Between read and os.replace the file is swapped; each unsafe state must be refused, with no .bak or .tmp left."""
+        mcp_config = self._cfg_module()
+        for label in ("symlink", "hardlink", "removed", "touched"):
+            with self.subTest(label):
+                d = self.tmp / label
+                d.mkdir()
+                cfg = d / "cfg.json"
+                cfg.write_text('{"mcpServers": {}}\n', encoding="utf-8")
+                _, raw, mode, sig = mcp_config._read_json_config(cfg)
+                target = d / "target.json"
+                if label == "symlink":
+                    cfg.unlink()
+                    target.write_bytes(raw)
+                    os.symlink(target, cfg)
+                elif label == "hardlink":
+                    os.link(cfg, d / "second-name.json")
+                elif label == "removed":
+                    cfg.unlink()
+                else:
+                    os.utime(cfg, ns=(sig[2] + 1_000_000_000, sig[2] + 1_000_000_000))
+                with self.assertRaises(mcp_config.ConfigError):
+                    mcp_config._write_with_backup(cfg, {"mcpServers": {"narrate": {}}}, raw, mode, sig)
+                self.assertEqual(list(d.glob("*.bak.*")), [])
+                self.assertEqual(list(d.glob("*.tmp")), [])
+                if label != "removed":
+                    self.assertEqual(cfg.resolve().read_bytes(), raw)
+                else:
+                    self.assertFalse(cfg.exists())
+
+    def test_failed_replace_leaves_no_backup_or_temp_and_keeps_config(self):
+        mcp_config = self._cfg_module()
+        cfg = self.tmp / "cfg.json"
+        cfg.write_text('{"mcpServers": {}}\n', encoding="utf-8")
+        _, raw, mode, sig = mcp_config._read_json_config(cfg)
+        with mock.patch.object(mcp_config.os, "replace", side_effect=OSError(errno.EIO, "boom")):
+            with self.assertRaises(OSError):
+                mcp_config._write_with_backup(cfg, {"mcpServers": {"narrate": {}}}, raw, mode, sig)
+        self.assertEqual(cfg.read_bytes(), raw)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["cfg.json"])
 
     def test_preserves_utf8_rejects_bad_json_and_detects_concurrent_write(self):
         uv_bin = "/opt/homebrew/bin/uv"
@@ -318,6 +420,88 @@ class InstallUninstallShellTests(unittest.TestCase):
         self.assertIn("narrate", json.loads(self.claude_cfg.read_text())["mcpServers"])
         self.assertIn("narrate", json.loads(self.desktop_cfg.read_text())["mcpServers"])
 
+    def _snapshot(self, root: Path) -> dict:
+        """Every entry under root as {relpath: ('link', target) | ('dir',) | ('file', bytes)}, without following links."""
+        snap = {}
+        for dirpath, dirnames, filenames in os.walk(root):
+            for name in dirnames + filenames:
+                p = Path(dirpath) / name
+                rel = str(p.relative_to(root))
+                if p.is_symlink():
+                    snap[rel] = ("link", os.readlink(p))
+                elif p.is_dir():
+                    snap[rel] = ("dir",)
+                else:
+                    snap[rel] = ("file", p.read_bytes())
+        return snap
+
+    def test_uninstall_removes_only_exact_links_into_this_repo(self):
+        names = sorted(p.parent.name for p in (REPO / "skills").glob("*/SKILL.md"))
+        self.assertGreaterEqual(len(names), 4, names)
+        mine, foreign_link, collide_dir, collide_file, dangling_other, dangling_near = names[:6] + [None] * (6 - len(names[:6]))
+        elsewhere = self.tmp / "other-repo" / "skills"
+        (elsewhere / mine).mkdir(parents=True)
+        claude_skills = self.home / ".claude/skills"
+        agents_skills = self.home / ".agents/skills"
+        codex_skills = self.home / ".codex/skills"
+        for d in (claude_skills, agents_skills, codex_skills):
+            d.mkdir(parents=True)
+        # control: our own link must go
+        os.symlink(REPO / "skills" / mine, claude_skills / mine)
+        # foreign symlink with an existing target
+        os.symlink(elsewhere / mine, claude_skills / names[1])
+        # regular directory and regular file colliding with skill names
+        (agents_skills / names[2]).mkdir()
+        (agents_skills / names[2] / "keep.txt").write_text("precious")
+        (agents_skills / names[3]).write_text("precious file")
+        # dangling links: one to a foreign path, one that merely resembles ours (wrong skill, trailing slash, relative)
+        os.symlink(self.tmp / "gone" / "skills" / names[0], codex_skills / names[0])
+        os.symlink(f"{REPO}/skills/{names[1]}/", agents_skills / names[0])
+        os.symlink(REPO / "skills" / names[2], codex_skills / names[1])   # right repo, wrong skill name
+        os.symlink(os.path.relpath(REPO / "skills" / names[3], codex_skills), codex_skills / names[3])
+        # unrelated neighbours
+        (claude_skills / "unrelated").write_text("x")
+        os.symlink(REPO / "skills" / mine, claude_skills / "not-a-skill-name")
+
+        before = self._snapshot(self.home)
+        r = self.run_sh("uninstall.sh", {"SKILL_DIRS": "", "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        after = self._snapshot(self.home)
+
+        expected = dict(before)
+        del expected[str(Path(".claude/skills") / mine)]
+        self.assertEqual(after, expected)
+        self.assertTrue((elsewhere / mine).is_dir())
+        # no MCP registration existed, so none may have been touched
+        if self.claude_log.exists():
+            self.assertNotIn('"remove"', self.claude_log.read_text())
+        self.assertFalse(self.desktop_cfg.exists())
+
+    def test_uninstall_leaves_partial_or_lookalike_mcp_registrations(self):
+        mcp = str((REPO / "skills/narrate-mcp").resolve())
+        other = "/other/repo/skills/narrate-mcp"
+        entries = {
+            "project-only": {"command": "uv", "args": ["run", "--project", mcp, "python", f"{other}/server.py"]},
+            "server-only": {"command": "uv", "args": ["run", "--project", other, "python", f"{mcp}/server.py"]},
+            "lookalike-dir": {"command": "uv", "args": ["run", "--project", mcp + "-fork", "python", f"{mcp}-fork/server.py"]},
+            "not-a-dict": "narrate",
+            "args-not-list": {"command": "uv", "args": "run"},
+        }
+        for label, entry in entries.items():
+            with self.subTest(label):
+                doc = json.dumps({"mcpServers": {"narrate": entry, "sibling": {"command": "x"}}})
+                self.claude_cfg.write_text(doc)
+                self.desktop_cfg.parent.mkdir(parents=True, exist_ok=True)
+                self.desktop_cfg.write_text(doc)
+                if self.claude_log.exists():
+                    self.claude_log.unlink()
+                r = self.run_sh("uninstall.sh", {"SKILL_DIRS": "", "PYTHONDONTWRITEBYTECODE": "1"})
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.claude_cfg.read_text(), doc)
+                self.assertEqual(self.desktop_cfg.read_text(), doc)
+                self.assertFalse(self.claude_log.exists() and '"remove"' in self.claude_log.read_text())
+                self.assertEqual(list(self.desktop_cfg.parent.glob("*.bak.*")), [])
+
     def test_install_mcp_modes_and_opt_outs(self):
         # NARRATE_FEATURES=-mcp skips both Claude Code and Desktop while linking skills
         r_off = self.run_sh("install.sh", {"NARRATE_FEATURES": "-mcp"})
@@ -387,7 +571,7 @@ class DoctorJobsTests(unittest.TestCase):
     def _start_sup(self, jd: Path) -> dict:
         import time
         import jobsup
-        import runner
+        import procid
         log = os.open(jd / "stderr.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
         cli = [sys.executable, "-c", "import time; time.sleep(60)"]
         subprocess.Popen(
@@ -402,7 +586,7 @@ class DoctorJobsTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertIsNotNone(sup)
         self.pgids.append(sup["pgid"])
-        return {"pid": sup["pid"], "pgid": sup["pgid"], "started": runner.ps_started(sup["pid"]), "sup": True}
+        return {"pid": sup["pid"], "pgid": sup["pgid"], "started": procid.ps_started(sup["pid"]), "sup": True}
 
     def test_inspect_jobs_adoptable_live_finalizable_and_leftover(self):
         import time
@@ -410,13 +594,13 @@ class DoctorJobsTests(unittest.TestCase):
         import jobs
         import jobsup
         import probe
-        import runner
+        import procid
 
         store = jobs.JobStore(self.jobs_root)
         dead = subprocess.Popen(["/usr/bin/true"])
         dead.wait()
         dead_owner = {"pid": dead.pid, "started": "Thu Jan  1 00:00:00 1970"}
-        live_owner = {"pid": os.getpid(), "started": runner.ps_started(os.getpid())}
+        live_owner = {"pid": os.getpid(), "started": procid.ps_started(os.getpid())}
         params = {"voice": "af_heart", "speed": 1.0, "lang": "en", "chars": 3}
 
         # 1) Adoptable: dead owner, live supervisor
@@ -440,12 +624,12 @@ class DoctorJobsTests(unittest.TestCase):
         orphan_pid = 888888
         fake_row = (orphan_pid, orphan_pid, os.getuid(), "Ss", c_adopt["started"],
                     f"/usr/bin/python3 -I {MCP_DIR / 'jobsup.py'} /tmp/j_orphan\x1b[31m 9999999999 -- cmd")
-        real_ps_table = runner._ps_table
+        real_ps_table = procid.ps_table
 
         def patched_ps():
             return [row for row in real_ps_table() if row[0] in (c_adopt["pid"], c_live["pid"])] + [fake_row]
 
-        with mock.patch.object(runner, "_ps_table", patched_ps):
+        with mock.patch.object(procid, "ps_table", patched_ps):
             rep = probe.inspect_jobs(self.jobs_root)
 
         self.assertIsNone(rep["jobs_root_error"])

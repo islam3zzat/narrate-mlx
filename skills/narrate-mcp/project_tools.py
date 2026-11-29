@@ -28,6 +28,7 @@ from pydantic import BaseModel, StrictBool
 import jobs
 import policy
 import projects
+import safefs
 from cli import CliResult, CliRunner
 from content import Content
 from projects import ProjectError, ProjectStore, sha256_hex
@@ -453,13 +454,7 @@ class ProjectService:
             tmp_dir = Path(tempfile.mkdtemp(prefix="tr-", dir=self.cli.scratch_base))
             try:
                 tmp_in = tmp_dir / "transcript.txt"
-                fd = os.open(tmp_in, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-                try:
-                    view = memoryview(encoded)
-                    while view:
-                        view = view[os.write(fd, view):]
-                finally:
-                    os.close(fd)
+                safefs.create_exclusive(tmp_in, encoded)
                 opts = [f"--out={wd}/source.txt"] + (["--force"] if overwrite else [])
                 res = await self.cli.explainer("transcript", *opts, positionals=[str(tmp_in)], timeout=QUICK_TIMEOUT_S)
             finally:
@@ -543,17 +538,9 @@ class ProjectService:
         allowed = [self.skill_dir / "styles", self.home / ".config/explainer-video/styles"] + ([self.store.path(project) / "styles"] if project else [])
         if p.suffix != ".md" or p.parent not in allowed:
             return None, False
-        try:
-            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        except OSError:
+        raw = safefs.read_small(p, MAX_PLAYBOOK_BYTES, own_uid=False, max_nlink=1, oversize="truncate")
+        if raw is None:
             return None, False
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
-                return None, False
-            raw = os.read(fd, MAX_PLAYBOOK_BYTES + 1)
-        finally:
-            os.close(fd)
         text = raw[:MAX_PLAYBOOK_BYTES].decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
         return jobs._CTRL.sub("", text), len(raw) > MAX_PLAYBOOK_BYTES
 

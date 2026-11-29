@@ -20,6 +20,7 @@ from env import (
     clip_err,
     die,
     ensure_deps,
+    find_ffmpeg,
     env_timeout,
     run_cli,
     run_guarded,
@@ -86,20 +87,20 @@ def _to_pascal(slug: str) -> str:
 def render_visual_template(template: str, slug: str) -> dict[str, str]:
     """Render `templates/visual/<template>/*.tmpl` for `slug` (`__SLUG__`, `__PASCAL__` tokens only)."""
     if template not in VISUAL_TEMPLATES:
-        die(f"unknown visual template {template!r} (expected {' or '.join(VISUAL_TEMPLATES)})")
+        die(f"unknown visual template {template!r} (expected {' or '.join(VISUAL_TEMPLATES)})", code="usage")
     validate_slug(slug)
     tokens = {"SLUG": slug, "PASCAL": _to_pascal(slug)}
 
     def sub(m: re.Match[str]) -> str:
         if m.group(1) not in tokens:
-            die(f"visual template {template!r}: unknown placeholder {m.group(0)}")
+            die(f"visual template {template!r}: unknown placeholder {m.group(0)}", code="internal")
         return tokens[m.group(1)]
 
     tdir = TEMPLATE_DIR / template
     out = {f.name[: -len(".tmpl")]: _TOKEN_RE.sub(sub, f.read_text(encoding="utf-8")) for f in sorted(tdir.glob("*.tmpl"))}
     missing = [n for n in (*_REQUIRED_VISUAL_FILES, "View2D.tsx") if n not in out]
     if missing:
-        die(f"visual template {template!r} in {tdir} is missing file(s): {', '.join(missing)}")
+        die(f"visual template {template!r} in {tdir} is missing file(s): {', '.join(missing)}", code="internal")
     return out
 
 
@@ -212,12 +213,12 @@ def _sync_local_visuals_locked() -> list[str]:
         for d in sorted((p for p in user_dir.iterdir() if p.is_dir() and not p.name.startswith(".")), key=lambda p: p.name):
             slug = validate_slug(d.name)
             if (builtin_dir / slug).exists():
-                die(f"user visual '{slug}' at {d} collides with built-in visual; rename it or remove {d}")
+                die(f"user visual '{slug}' at {d} collides with built-in visual; rename it or remove {d}", code="script_invalid")
             missing = [f for f in _REQUIRED_VISUAL_FILES if not (d / f).is_file()]
             if missing:
-                die(f"user visual '{slug}' at {d} is missing required file(s): {', '.join(missing)}")
+                die(f"user visual '{slug}' at {d} is missing required file(s): {', '.join(missing)}", code="script_invalid")
             if not (d / "View2D.tsx").is_file():
-                die(f"user visual '{slug}' at {d} must provide View2D.tsx")
+                die(f"user visual '{slug}' at {d} must provide View2D.tsx", code="script_invalid")
             source_dirs[slug] = d
             entries.append(_local_entry(slug))
 
@@ -275,20 +276,20 @@ def cmd_visual_init(slug: str, template: str = "basic", scope: str = "local") ->
     """Scaffold a new visual under `~/.config/explainer-video/visuals/<slug>/` (--local, default) or `src/visuals/<slug>/` (--builtin)."""
     validate_slug(slug)
     if template not in VISUAL_TEMPLATES:
-        die(f"unknown visual template {template!r} (expected {' or '.join(VISUAL_TEMPLATES)})")
+        die(f"unknown visual template {template!r} (expected {' or '.join(VISUAL_TEMPLATES)})", code="usage")
     if scope not in ("local", "builtin"):
-        die(f"unknown visual scope {scope!r} (expected local or builtin)")
+        die(f"unknown visual scope {scope!r} (expected local or builtin)", code="usage")
 
     builtin_dir = SKILL / "src/visuals" / slug
     user_dir = user_visuals_dir()
     if scope == "local" and user_dir is None:
-        die("EXPLAINER_USER_VISUALS_DIR is empty; use --builtin or set EXPLAINER_USER_VISUALS_DIR")
+        die("EXPLAINER_USER_VISUALS_DIR is empty; use --builtin or set EXPLAINER_USER_VISUALS_DIR", code="usage")
     local_dir = (user_dir / slug) if user_dir is not None else None
 
     if builtin_dir.exists():
-        die(f"visual '{slug}' already exists as built-in at {builtin_dir}")
+        die(f"visual '{slug}' already exists as built-in at {builtin_dir}", code="usage")
     if local_dir is not None and local_dir.exists():
-        die(f"visual '{slug}' already exists at {local_dir}")
+        die(f"visual '{slug}' already exists at {local_dir}", code="usage")
 
     vdir = builtin_dir if scope == "builtin" else local_dir
     assert vdir is not None
@@ -361,13 +362,13 @@ def cmd_visual_promote(slug: str) -> None:
     validate_slug(slug)
     user_dir = user_visuals_dir()
     if user_dir is None:
-        die("EXPLAINER_USER_VISUALS_DIR is disabled")
+        die("EXPLAINER_USER_VISUALS_DIR is disabled", code="usage")
     src = user_dir / slug
     dst = SKILL / "src/visuals" / slug
     if not src.is_dir():
-        die(f"user-local visual '{slug}' not found at {src}")
+        die(f"user-local visual '{slug}' not found at {src}", code="not_found")
     if dst.exists():
-        die(f"built-in visual '{slug}' already exists at {dst}")
+        die(f"built-in visual '{slug}' already exists at {dst}", code="usage")
     shutil.move(str(src), str(dst))
     sync_local_visuals()
     regenerate_builtin_artifacts()
@@ -399,9 +400,9 @@ def build_check_frames(meta: dict) -> tuple[list[dict], list[int]]:
 
 
 def _pix_md5(png: Path) -> str:
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(png), "-f", "md5", "-"], capture_output=True, text=True)
+    r = subprocess.run([find_ffmpeg(), "-v", "error", "-i", str(png), "-f", "md5", "-"], capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
-        die(f"ffmpeg md5 failed on {png}: {r.stderr.strip()}")
+        die(f"ffmpeg md5 failed on {png}: {r.stderr.strip()}", code="render_failed")
     return r.stdout.strip()
 
 
@@ -428,7 +429,7 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
         text=True,
     )
     if tsc.returncode != 0:
-        die(f"tsc failed:\n{(tsc.stdout + tsc.stderr).strip()}")
+        die(f"tsc failed:\n{(tsc.stdout + tsc.stderr).strip()}", code="script_invalid")
 
     run_cli(["check-generated"])
     lint_out = json.loads(run_cli(["lint-visual", slug]))
@@ -496,12 +497,12 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
         det_a = _pix_md5(tmp / f"tile_{det_tile_idx:03d}.png")
         det_b = _pix_md5(det_dup)
         if det_a != det_b:
-            die(f"{slug}: non-deterministic frame {det_frame} ({det_a} vs {det_b})")
+            die(f"{slug}: non-deterministic frame {det_frame} ({det_a} vs {det_b})", code="render_failed")
 
         rows = (len(specs) + 1) // 2
         ff = subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-y",
+                find_ffmpeg(), "-v", "error", "-y",
                 "-i", str(tmp / "tile_%03d.png"),
                 "-vf", f"scale=640:360,tile=2x{rows}:padding=8:margin=8:color=0x1e293b",
                 str(target_sheet),
@@ -510,7 +511,7 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
             text=True,
         )
         if ff.returncode != 0:
-            die(f"ffmpeg contact sheet failed: {ff.stderr.strip()}")
+            die(f"ffmpeg contact sheet failed: {ff.stderr.strip()}", code="render_failed")
 
     # only the default location is reported: a caller-chosen --out outside out/ is not echoed back as an artifact
     events.artifact("contact-sheet", target_sheet, SKILL / "out")

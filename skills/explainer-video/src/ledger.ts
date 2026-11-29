@@ -2,9 +2,9 @@
 // covers it. ONE ledger per workdir (<workdir>/ledger.json); coverage counts the scenes of every video in the workdir.
 // Pure (no fs, React or remotion): explainer.py reads the files and passes the text in; cli.ts validate calls ledgerIssues.
 import {z} from 'zod';
+import {FACT_ID as ID} from './fact-id';
 import {FACT_KINDS, type FactKind, type StyleDef} from './styles';
 
-const ID = /^[a-z]\d{2,3}$/;
 const short = (what: string, max: number) => z.string().trim().min(1).max(max).describe(what);
 
 export const FactSchema = z.strictObject({

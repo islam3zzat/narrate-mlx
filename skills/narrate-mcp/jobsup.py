@@ -26,13 +26,29 @@ import fcntl
 import json
 import math
 import os
-import secrets
 import signal
 import stat
 import subprocess
 import sys
 import threading
 import time
+
+# `python -I` leaves the script directory off sys.path. safefs and procid are stdlib-only sibling leaves; load them by path (as
+# lockwatch does) so neither sys.path nor a same-named installed package can substitute them.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _sibling(name: str):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+procid = _sibling("procid")
+safefs = _sibling("safefs")
 
 EXIT_FILE = "exit.json"
 SUP_FILE = "sup.json"
@@ -47,30 +63,19 @@ KILL_WAIT_S = 2.0
 LEFTOVER_GRACE_S = 0.5
 POLL_S = 0.1
 MARKER_POLL_S = 0.5
-PS = "/bin/ps"
-PS_ENV = {"LC_ALL": "C", "TZ": "UTC", "PATH": "/usr/bin:/bin"}   # same pinned environment as runner.run_ps
 
 
 # ---- hardened file reads (shared with runner.py; mirrors _EventsTailer.read) ----
 
 def read_small_json(path: str | os.PathLike, cap: int = MAX_JSON_BYTES) -> dict | None:
     """A JSON object from a regular file we own, never through a symlink, never more than `cap` bytes; else None."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
+    raw = safefs.read_small(path, cap)
+    if raw is None:
         return None
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > cap:
-            return None
-        raw = os.read(fd, cap + 1)
-        if len(raw) > cap:
-            return None
         data = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError):
+    except ValueError:
         return None
-    finally:
-        os.close(fd)
     return data if isinstance(data, dict) else None
 
 
@@ -122,41 +127,10 @@ def read_sup(job_dir: str | os.PathLike) -> dict | None:
 
 
 def write_json_atomic(job_dir: str, name: str, obj: dict) -> None:
-    tmp = os.path.join(job_dir, f".{name}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(json.dumps(obj, separators=(",", ":")).encode())
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, os.path.join(job_dir, name))
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    safefs.write_atomic(os.path.join(job_dir, name), json.dumps(obj, separators=(",", ":")).encode())
 
 
 # ---- process helpers ----
-
-def group_others(pgid: int) -> list[int] | None:
-    """Live (non-zombie) members of group `pgid` except this process, or None when `ps` cannot be read."""
-    try:
-        ps = subprocess.Popen([PS, "-A", "-o", "pid=,pgid=,stat="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                              env=PS_ENV)
-        out = ps.communicate(timeout=5)[0]
-    except (OSError, subprocess.SubprocessError):
-        return None
-    me, pids = {os.getpid(), ps.pid}, []   # `ps` runs in our group too and lists itself
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
-            pid, g = int(parts[0]), int(parts[1])
-            if g == pgid and pid not in me and not parts[2].startswith("Z"):
-                pids.append(pid)
-    return pids
-
 
 class _Group:
     """Signals the other members of our own group, each at most once per signal kind (a second SIGTERM can disturb a
@@ -167,7 +141,7 @@ class _Group:
         self.termed: set[int] = set()
 
     def signal_others(self, sig: int) -> list[int]:
-        members = group_others(self.pgid)
+        members = procid.group_others(self.pgid)
         if members is None:  # cannot list: at least reach the command itself
             members = [self.leader.pid] if self.leader.poll() is None else []
         sent = []
@@ -186,13 +160,13 @@ class _Group:
     def sweep(self, grace_s: float) -> None:
         """Leftovers of the group (e.g. Chromium started by the command): SIGTERM, grace, SIGKILL."""
         for sig, wait in ((signal.SIGTERM, grace_s), (signal.SIGKILL, KILL_WAIT_S)):
-            if not group_others(self.pgid):
+            if not procid.group_others(self.pgid):
                 return
             self.signal_others(sig)
             end = time.monotonic() + wait
             while time.monotonic() < end:
                 time.sleep(0.1)
-                if not group_others(self.pgid):
+                if not procid.group_others(self.pgid):
                     return
 
 
@@ -227,10 +201,12 @@ def _copy_log(src: int, cap_left: int) -> None:
 def _open_input(job_dir: str) -> int:
     """input.txt as the command's stdin: never through a symlink, a regular file of ours, at most MAX_INPUT_BYTES. It is
     opened non-blocking so a FIFO planted in its place fails here instead of hanging the supervisor."""
-    fd = os.open(os.path.join(job_dir, INPUT_FILE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > MAX_INPUT_BYTES:
+        fd = safefs.open_regular(os.path.join(job_dir, INPUT_FILE))
+    except safefs.UnsafeFile:   # keep the plain OSError type and message the spawn error reports
+        raise OSError("input.txt is not a regular file of ours within the size limit") from None
+    try:
+        if os.fstat(fd).st_size > MAX_INPUT_BYTES:
             raise OSError("input.txt is not a regular file of ours within the size limit")
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
     except BaseException:

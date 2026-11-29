@@ -18,7 +18,6 @@ import fcntl
 import hashlib
 import os
 import re
-import secrets
 import shutil
 import stat
 import time
@@ -26,6 +25,7 @@ from pathlib import Path
 from typing import AsyncIterator, Mapping
 
 import policy
+import safefs
 
 MAX_PROJECTS = 200
 MAX_SCAN_ENTRIES = 2000
@@ -392,55 +392,30 @@ class ProjectStore:
 
 def _write_cas_at(dir_fd: int, fname: str, data: bytes, expected: str | None, cap: int, *,
                   missing_msg: str, exists_msg: str, changed_msg: str) -> str:
-    tmp = f".{fname}.{secrets.token_hex(6)}.tmp"
-    made = False
-    try:
-        cur = _read_at(dir_fd, fname, cap)
-        if (cur is None) != (expected is None) or (cur is not None and sha256_hex(cur) != expected):
-            raise ProjectError("conflict", changed_msg if cur is not None else missing_msg if expected is not None else exists_msg)
-        wfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
-        made = True
-        try:
-            view = memoryview(data)
-            while view:
-                view = view[os.write(wfd, view):]
-            os.fsync(wfd)
-        finally:
-            os.close(wfd)
-        os.replace(tmp, fname, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
-        made = False
-        os.fsync(dir_fd)
-    finally:
-        if made:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp, dir_fd=dir_fd)
+    cur = _read_at(dir_fd, fname, cap)
+    if (cur is None) != (expected is None) or (cur is not None and sha256_hex(cur) != expected):
+        raise ProjectError("conflict", changed_msg if cur is not None else missing_msg if expected is not None else exists_msg)
+    safefs.write_atomic(fname, data, dir_fd=dir_fd, token_bytes=6, fsync_dir=True)
     return sha256_hex(data)
 
 
 def _read_at(dir_fd: int, name: str, cap: int) -> bytes | None:
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+        fd = safefs.open_regular(name, dir_fd=dir_fd, own_uid=False, max_nlink=1)
     except FileNotFoundError:
         return None
+    except safefs.UnsafeFile as e:
+        if e.reason == safefs.UnsafeFile.NOT_REGULAR:
+            raise ProjectError("workdir_invalid", f"{name[:80]} is not a regular file") from None
+        raise ProjectError("workdir_invalid", f"{name[:80]} is a hardlink") from None
     except OSError as e:
         raise ProjectError("workdir_invalid", f"{name[:80]} is a symlink or cannot be read ({e.strerror})") from None
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise ProjectError("workdir_invalid", f"{name[:80]} is not a regular file")
-        if st.st_nlink > 1:
-            raise ProjectError("workdir_invalid", f"{name[:80]} is a hardlink")
-        if st.st_size > cap:
+        if os.fstat(fd).st_size > cap:
             raise ProjectError("too_large", f"{name[:80]} is over {cap // 1000} KB")
-        chunks, total = [], 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > cap:
-                raise ProjectError("too_large", f"{name[:80]} is over {cap // 1000} KB")
-            chunks.append(chunk)
-        return b"".join(chunks)
+        try:
+            return safefs.read_capped(fd, cap)
+        except safefs.TooLarge:
+            raise ProjectError("too_large", f"{name[:80]} is over {cap // 1000} KB") from None
     finally:
         os.close(fd)

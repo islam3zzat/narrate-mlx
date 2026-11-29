@@ -53,7 +53,7 @@ def apply_features_arg(arg: str | None) -> None:
     names = [f for f in names if _feature_name(f) not in RETIRED_FEATURES]
     bad = [f for f in names if _feature_name(f) not in FEATURES]
     if bad:
-        die(f"unknown feature(s): {', '.join(bad)}. Known: {', '.join(FEATURES)} (prefix a name with - to switch it off)")
+        die(f"unknown feature(s): {', '.join(bad)}. Known: {', '.join(FEATURES)} (prefix a name with - to switch it off)", code="usage")
     if names:
         os.environ["NARRATE_FEATURES"] = ",".join(feature_tokens() + names)
     unknown = [f for f in feature_tokens() if _feature_name(f) not in FEATURES and _feature_name(f) not in RETIRED_FEATURES]
@@ -64,7 +64,7 @@ def apply_features_arg(arg: str | None) -> None:
 def cmd_features(as_json: bool, enabled: str | None = None) -> None:
     if enabled is not None:
         if enabled not in FEATURES:
-            die(f"unknown feature: {enabled}. Known: {', '.join(FEATURES)}")
+            die(f"unknown feature: {enabled}. Known: {', '.join(FEATURES)}", code="usage")
         sys.exit(0 if feature_on(enabled) else 1)
     if as_json:
         print(json.dumps({k: {"enabled": feature_on(k), "default": k in DEFAULT_ON_FEATURES, "description": d} for k, d in FEATURES.items()}, indent=2))

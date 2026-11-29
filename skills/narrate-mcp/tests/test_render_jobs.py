@@ -18,6 +18,8 @@ import cli
 import jobs
 import policy
 import project_tools
+import artifacts
+import lockwatch
 import runner
 import server
 import toolspec
@@ -271,7 +273,7 @@ class EndToEndRenderJobs(RenderCase):
                 self.ev_modes.delay = 0.25
                 holder = subprocess.Popen([sys.executable, str(support.FAKE), "--mode", "lock", "--out", str(self.home / "hold.wav")],
                                           stdin=subprocess.DEVNULL, start_new_session=True, env=env, cwd=self.home)
-                self.assertTrue(await until(lambda: runner.read_holder(self.base / "heavy.lock") is not None, 15))
+                self.assertTrue(await until(lambda: lockwatch.read_holder(self.base / "heavy.lock") is not None, 15))
                 r = await c.call_tool("job_start", {"kind": "render", "params": {"project": "demo"}})
                 self.assertFalse(r.is_error, sc(r))
                 jid = sc(r)["job"]["id"]
@@ -326,8 +328,8 @@ class SecurityAndCaps(RenderCase):
         scripts_real = self.projects_root / "demo/scripts/demo.json"
         out_link = self.projects_root / "demo/out"
         os.symlink(self.projects_root / "demo/scripts", out_link)
-        self.assertIsNone(runner.verify_project_artifact(self.projects_root / "demo", "json", out_link / "demo.json"))
-        self.assertIsNotNone(runner.verify_project_artifact(self.projects_root / "demo", "json", scripts_real))
+        self.assertIsNone(artifacts.verify_project_artifact(self.projects_root / "demo", "json", out_link / "demo.json"))
+        self.assertIsNotNone(artifacts.verify_project_artifact(self.projects_root / "demo", "json", scripts_real))
 
     async def test_tampered_missing_done_and_bad_artifacts(self):
         async with Client(self.srv) as c:

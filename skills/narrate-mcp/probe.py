@@ -24,6 +24,7 @@ if str(HERE) not in sys.path:
 
 import jobs  # noqa: E402
 import jobsup  # noqa: E402
+import procid  # noqa: E402
 import runner  # noqa: E402
 
 REQUIRED_TOOLS = {
@@ -79,13 +80,13 @@ def inspect_jobs(jobs_root: Path | None, *, now: float | None = None) -> dict[st
         jd = store.job_dir(rec["id"])
         status = jobs.adoption_status(
             rec,
-            runner.alive,
-            runner.identity_matches,
+            procid.alive,
+            procid.identity_matches,
             lambda jd=jd: jobsup.read_exit(jd) is not None,
             now,
         )
         sup = jobs.supervisor_of(rec)
-        if sup is not None and status in (jobs.STATUS_ALIVE_OWNER, jobs.STATUS_ADOPT) and jobs.supervisor_alive(rec, runner.identity_matches):
+        if sup is not None and status in (jobs.STATUS_ALIVE_OWNER, jobs.STATUS_ADOPT) and jobs.supervisor_alive(rec, procid.identity_matches):
             live_sups.append((sup[0], sup[1]))
         if status == jobs.STATUS_ADOPT:
             adoptable.append({
@@ -106,10 +107,10 @@ def inspect_jobs(jobs_root: Path | None, *, now: float | None = None) -> dict[st
 
     my_uid = os.getuid()
     leftover: list[dict[str, Any]] = []
-    for pid, pgid, uid, st_flag, lstart, cmd in runner._ps_table():
+    for pid, pgid, uid, st_flag, lstart, cmd in procid.ps_table():
         if uid != my_uid or st_flag.startswith("Z") or pid != pgid or pid <= 1 or not runner._is_supervisor_cmd(cmd):
             continue
-        if any(pid == spid and (sstart is None or runner.same_start(sstart, lstart)) for spid, sstart in live_sups):
+        if any(pid == spid and (sstart is None or procid.same_start(sstart, lstart)) for spid, sstart in live_sups):
             continue
         leftover.append({
             "pid": pid,

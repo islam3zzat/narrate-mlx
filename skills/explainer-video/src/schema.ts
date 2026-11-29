@@ -12,6 +12,7 @@ import {BuiltinVisualSchema, VisualSchema, describe as describeVisual, focusTarg
 import {BOARD_CONTINUES_TYPES, CAPABILITIES, DIAGRAM_TYPES, DIALOGUE_TYPES} from './visuals/capabilities';
 import {normWord, arVariants, sameWord, normName} from './words';
 import {StyleNameSchema} from './styles';
+import {FACT_ID} from './fact-id';
 import {THEMES} from './themes';
 
 // Which types support `focus` and `continues` comes from each type's capabilities (src/visuals/<type>/capabilities.ts).
@@ -61,7 +62,7 @@ const buildSceneSchema = <S extends z.ZodTypeAny>(visualSchema: S) =>
       focus: z.array(FocusSchema).min(1).max(6).optional().describe('graph, class, sequence, svg, timeline, stat and mermaid only: point at parts already on screen as the narration talks about them (for mermaid: node ids or labels as drawn, or "from->to" for a line between them)'),
       continues: z.literal(true).optional().describe('graph, class and sequence (and, on the whiteboard layout, bullets, steps and flow): this scene carries on the previous scene\'s diagram (same type, shared ids). Shared parts stay on screen and move to their new places, only new ones are revealed. List the full diagram again'),
       chapter: text('Optional chapter card shown via @remotion/transitions before this scene when starting a new part (not allowed with continues)').optional(),
-      facts: z.array(z.string().regex(/^[a-z]\d{2,3}$/, 'fact id must be one letter and two or three digits, e.g. e01')).max(20).optional().describe('Styles with a fact ledger (style flag): ids of the ledger.json facts this scene covers; check fails when a required fact is in no scene'),
+      facts: z.array(z.string().regex(FACT_ID, 'fact id must be one letter and two or three digits, e.g. e01')).max(20).optional().describe('Styles with a fact ledger (style flag): ids of the ledger.json facts this scene covers; check fails when a required fact is in no scene'),
       speaker: z.string().regex(SPEAKER_ID, 'speaker must be one of the ids in the script\'s "speakers"').optional().describe('Dialogue videos: the id (a key of the script\'s "speakers") of who says this narration. Required on every scene when the script has "speakers", not allowed otherwise'),
       section: z.string().trim().min(1).max(40).optional().describe('Styles: which part of the style\'s structure this scene is (one of the style\'s sections, e.g. "decisions"); optional'),
       visual: visualSchema,

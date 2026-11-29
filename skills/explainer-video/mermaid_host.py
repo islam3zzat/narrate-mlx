@@ -109,12 +109,12 @@ def _prune_mermaid_cache(out_dir: Path, keep_hashes: set[str], max_entries: int 
 def render_mermaid(workdir: Path, items: list[dict]) -> dict[str, dict]:
     """items: [{key, code}] -> {key: {svg, nodes, w, h} | {error}}. Cache misses go to ONE node call."""
     if len(items) > MERMAID_MAX_DIAGRAMS:
-        die(f"{len(items)} mermaid diagrams; limit is {MERMAID_MAX_DIAGRAMS} per workdir")
+        die(f"{len(items)} mermaid diagrams; limit is {MERMAID_MAX_DIAGRAMS} per workdir", code="script_invalid")
     pub = (workdir / "public").resolve()
     out_dir = workdir / "public/mermaid"
     if out_dir.is_symlink() or (out_dir.exists() and not out_dir.resolve().is_relative_to(workdir.resolve())) \
             or (workdir / "public").is_symlink() or not pub.is_relative_to(workdir.resolve()):
-        die(f"{out_dir} is a symlink or resolves outside the workdir; remove it")
+        die(f"{out_dir} is a symlink or resolves outside the workdir; remove it", code="workdir_invalid")
     results: dict[str, dict] = {}
     keep_hashes: set[str] = set()
     todo = []
@@ -163,7 +163,7 @@ def render_mermaid(workdir: Path, items: list[dict]) -> dict[str, dict]:
         except subprocess.TimeoutExpired:
             _stop_node(p, grace_s=8.0)
             where = ", ".join(t["key"] for t in todo[:5]) + (", ..." if len(todo) > 5 else "")
-            die(f"mermaid render timed out ({where}); simplify or split the diagram")
+            die(f"mermaid render timed out ({where}); simplify or split the diagram", code="render_failed")
         except BaseException:
             _stop_node(p, grace_s=8.0)
             raise
@@ -185,7 +185,7 @@ def render_mermaid(workdir: Path, items: list[dict]) -> dict[str, dict]:
         where = todo[0]["key"]
         hint = "" if exe else " No system browser was found, so Remotion's own download was tried; if that failed, check your proxy."
         die(f"mermaid scenes need a Chromium browser to render ({where}). Install Chrome/Edge or set "
-            f"$EXPLAINER_BROWSER.{hint} Launch error: {fatal}")
+            f"$EXPLAINER_BROWSER.{hint} Launch error: {fatal}", code="tool_missing")
     for res in parsed:
         key = res.pop("key")
         results[key] = {"error": res.get("error", "unknown error")} if not res.get("ok") else \

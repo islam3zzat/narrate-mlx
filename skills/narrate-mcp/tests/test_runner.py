@@ -12,6 +12,9 @@ from pathlib import Path
 import support
 import jobs
 import policy
+import artifacts
+import lockwatch
+import procid
 import runner
 from jobs import JobState as S
 from support import Modes, until, pid_alive
@@ -164,7 +167,7 @@ class Killing(RunnerCase):
     async def test_reap_orphan_child_checks_identity(self):
         p = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)
         try:
-            started = runner.ps_started(p.pid)
+            started = procid.ps_started(p.pid)
             owner = {"pid": 1, "started": "x"}
             wrong = {"owner": owner, "child": {"pid": p.pid, "pgid": p.pid, "started": "Thu Jan  1 00:00:00 1970"}}
             self.assertFalse(await runner.reap_orphan_child(wrong, 0.2))  # reused pid: not ours
@@ -224,7 +227,7 @@ class LockInference(RunnerCase):
                                   stdin=subprocess.DEVNULL, start_new_session=True, env=env, cwd=self.home)
         try:
             lock_file = self.base / "heavy.lock"
-            self.assertTrue(await until(lambda: runner.read_holder(lock_file) is not None, 15), "holder never took the lock")
+            self.assertTrue(await until(lambda: lockwatch.read_holder(lock_file) is not None, 15), "holder never took the lock")
             self.modes.mode = "ok"
             r = self.make_runner()
             rec = self.new_job()
@@ -257,16 +260,16 @@ class RealHeavylockFormat(support.TempHome):
         try:
             lock_file = self.base / "heavy.lock"
             self.assertEqual(hl.lock_path(), lock_file)
-            self.assertIsNone(runner.read_holder(lock_file))
-            self.assertEqual(runner.holder_relation(lock_file, os.getpgrp()), "none")
+            self.assertIsNone(lockwatch.read_holder(lock_file))
+            self.assertEqual(lockwatch.holder_relation(lock_file, os.getpgrp()), "none")
             with hl.heavy("speak kokoro"):
-                info = runner.read_holder(lock_file)
+                info = lockwatch.read_holder(lock_file)
                 self.assertEqual(info["pid"], os.getpid())
                 self.assertEqual(info["label"], "speak kokoro")
-                self.assertTrue(runner.lock_holder_in_group(lock_file, os.getpgrp()))
-                self.assertEqual(runner.holder_relation(lock_file, os.getpgrp() + 12345), "other")
-            self.assertIsNone(runner.read_holder(lock_file))  # truncated on release
-            self.assertFalse(runner.lock_holder_in_group(lock_file, os.getpgrp()))
+                self.assertTrue(lockwatch.lock_holder_in_group(lock_file, os.getpgrp()))
+                self.assertEqual(lockwatch.holder_relation(lock_file, os.getpgrp() + 12345), "other")
+            self.assertIsNone(lockwatch.read_holder(lock_file))  # truncated on release
+            self.assertFalse(lockwatch.lock_holder_in_group(lock_file, os.getpgrp()))
         finally:
             for k, v in old.items():
                 if v is None:
@@ -282,11 +285,11 @@ class RealHeavylockFormat(support.TempHome):
             time.sleep(1.2)
             now = int(time.time())
             lf.write_text(json.dumps({"pid": p.pid, "label": "speak kokoro", "started": now}))
-            self.assertEqual(runner.holder_relation(lf, os.getpgrp()), "other")  # process older than the record: a real holder
+            self.assertEqual(lockwatch.holder_relation(lf, os.getpgrp()), "other")  # process older than the record: a real holder
             lf.write_text(json.dumps({"pid": p.pid, "label": "speak kokoro", "started": now - 3600}))
-            self.assertEqual(runner.holder_relation(lf, os.getpgrp()), "none")  # record predates the process: reused pid
+            self.assertEqual(lockwatch.holder_relation(lf, os.getpgrp()), "none")  # record predates the process: reused pid
             lf.write_text(json.dumps({"pid": p.pid, "label": "speak kokoro", "started": now - 3600}))
-            self.assertEqual(runner.holder_relation(lf, p.pid), "ours")  # our own group is never doubted
+            self.assertEqual(lockwatch.holder_relation(lf, p.pid), "ours")  # our own group is never doubted
         finally:
             p.kill()
             p.wait()
@@ -296,10 +299,10 @@ class RealHeavylockFormat(support.TempHome):
         lf = self.base / "heavy.lock"
         for content in (b"", b"{bad", b'[1]', b'{"pid": "7"}', b'{"pid": true}', b'{"pid": -1}', b'{"pid": 99999999}'):
             lf.write_bytes(content)
-            self.assertEqual(runner.holder_relation(lf, os.getpgrp()), "none", content)
+            self.assertEqual(lockwatch.holder_relation(lf, os.getpgrp()), "none", content)
         lf.unlink()
         os.symlink(self.home, lf)
-        self.assertIsNone(runner.read_holder(lf))  # never followed
+        self.assertIsNone(lockwatch.read_holder(lf))  # never followed
 
 
 class VerifyWav(support.TempHome):
@@ -317,7 +320,7 @@ class VerifyWav(support.TempHome):
         jd = self.home / "job"
         jd.mkdir()
         p = self.wav(jd)
-        self.assertEqual(runner.verify_wav(jd, p), p)
+        self.assertEqual(artifacts.verify_wav(jd, p), p)
         for name, mk in {
             "short": lambda q: q.write_bytes(b"RIFF....WAVE"),
             "riff-only": lambda q: q.write_bytes(b"RIFF" + b"\0" * 80),
@@ -326,22 +329,22 @@ class VerifyWav(support.TempHome):
         }.items():
             q = jd / "bad.wav"
             mk(q)
-            self.assertIsNone(runner.verify_wav(jd, q), name)
+            self.assertIsNone(artifacts.verify_wav(jd, q), name)
         # symlink to a valid wav (even one inside the job dir) is refused
         os.symlink(p, jd / "link.wav")
-        self.assertIsNone(runner.verify_wav(jd, jd / "link.wav"))
+        self.assertIsNone(artifacts.verify_wav(jd, jd / "link.wav"))
         # a valid wav outside the job dir
         other = self.home / "other"
         other.mkdir()
-        self.assertIsNone(runner.verify_wav(jd, self.wav(other)))
+        self.assertIsNone(artifacts.verify_wav(jd, self.wav(other)))
         # a file in a subdirectory of the job dir
         sub = jd / "sub"
         sub.mkdir()
-        self.assertIsNone(runner.verify_wav(jd, self.wav(sub)))
-        self.assertIsNone(runner.verify_wav(jd, jd / "missing.wav"))
+        self.assertIsNone(artifacts.verify_wav(jd, self.wav(sub)))
+        self.assertIsNone(artifacts.verify_wav(jd, jd / "missing.wav"))
         # a symlinked parent component
         os.symlink(jd, self.home / "jobl")
-        self.assertIsNone(runner.verify_wav(self.home / "jobl", self.home / "jobl" / "link.wav"))
+        self.assertIsNone(artifacts.verify_wav(self.home / "jobl", self.home / "jobl" / "link.wav"))
 
     def test_header_is_parsed(self):
         jd = self.home / "job2"
@@ -349,37 +352,37 @@ class VerifyWav(support.TempHome):
         good = self.wav(jd, "good.wav")
         header_only = self.wav(jd, "h.wav", frames=0)
         self.assertGreaterEqual(header_only.stat().st_size, 44)
-        self.assertIsNone(runner.verify_wav(jd, header_only))  # valid header, no samples
+        self.assertIsNone(artifacts.verify_wav(jd, header_only))  # valid header, no samples
         trunc = self.wav(jd, "t.wav")
         trunc.write_bytes(trunc.read_bytes()[:-1000])  # header still declares the full data length
-        self.assertIsNone(runner.verify_wav(jd, trunc))
-        self.assertIsNone(runner.verify_wav(jd, self.wav(jd, "r.wav", rate=1000)))
-        self.assertIsNone(runner.verify_wav(jd, self.wav(jd, "c.wav", channels=6)))
-        self.assertEqual(runner.verify_wav(jd, self.wav(jd, "s.wav", channels=2, rate=44100)), jd / "s.wav")
-        self.assertEqual(runner.verify_wav(jd, good), good)
+        self.assertIsNone(artifacts.verify_wav(jd, trunc))
+        self.assertIsNone(artifacts.verify_wav(jd, self.wav(jd, "r.wav", rate=1000)))
+        self.assertIsNone(artifacts.verify_wav(jd, self.wav(jd, "c.wav", channels=6)))
+        self.assertEqual(artifacts.verify_wav(jd, self.wav(jd, "s.wav", channels=2, rate=44100)), jd / "s.wav")
+        self.assertEqual(artifacts.verify_wav(jd, good), good)
         extra = self.wav(jd, "e.wav")
         extra.write_bytes(extra.read_bytes() + b"LIST" + b"\0" * 64)  # trailing chunks are fine
-        self.assertEqual(runner.verify_wav(jd, extra), extra)
+        self.assertEqual(artifacts.verify_wav(jd, extra), extra)
 
 
 class LockDir(support.TempHome):
     def test_resolve(self):
         env = {}
-        self.assertEqual(runner.resolve_lock_dir(env, self.home), self.home / ".cache/narrate-mlx")
+        self.assertEqual(lockwatch.resolve_lock_dir(env, self.home), self.home / ".cache/narrate-mlx")
         d = self.home / "locks"
-        self.assertEqual(runner.resolve_lock_dir({"NARRATE_LOCK_DIR": str(d)}, self.home), d)
+        self.assertEqual(lockwatch.resolve_lock_dir({"NARRATE_LOCK_DIR": str(d)}, self.home), d)
         self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
         with self.assertRaises(ValueError):
-            runner.resolve_lock_dir({"NARRATE_LOCK_DIR": "relative/dir"}, self.home)
+            lockwatch.resolve_lock_dir({"NARRATE_LOCK_DIR": "relative/dir"}, self.home)
         with self.assertRaises(ValueError):
-            runner.resolve_lock_dir({"NARRATE_LOCK_DIR": "~/x"}, self.home)
+            lockwatch.resolve_lock_dir({"NARRATE_LOCK_DIR": "~/x"}, self.home)
         link = self.home / "locklink"
         os.symlink(d, link)
         with self.assertRaises(OSError):
-            runner.resolve_lock_dir({"NARRATE_LOCK_DIR": str(link)}, self.home)
+            lockwatch.resolve_lock_dir({"NARRATE_LOCK_DIR": str(link)}, self.home)
         os.chmod(d, 0o775)
         with self.assertRaises(OSError):
-            runner.resolve_lock_dir({"NARRATE_LOCK_DIR": str(d)}, self.home)
+            lockwatch.resolve_lock_dir({"NARRATE_LOCK_DIR": str(d)}, self.home)
 
 
 class Discovery(support.TempHome):
@@ -417,7 +420,7 @@ class EmbedPngLimits(support.TempHome):
         import struct, zlib
         body = struct.pack(">II", w, h) + b"\x08\x06\x00\x00\x00"
         chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-        raw = runner.PNG_MAGIC + (chunk(b"IHDR", body) if ihdr else chunk(b"tEXt", body)) + chunk(b"IDAT", zlib.compress(b"\0" * 8)) + chunk(b"IEND", b"")
+        raw = artifacts.PNG_MAGIC + (chunk(b"IHDR", body) if ihdr else chunk(b"tEXt", body)) + chunk(b"IDAT", zlib.compress(b"\0" * 8)) + chunk(b"IEND", b"")
         raw += b"\0" * pad
         self.home.mkdir(parents=True, exist_ok=True)
         p = self.home / name
@@ -434,30 +437,30 @@ class EmbedPngLimits(support.TempHome):
         return {"PATH": str(d)}, marker
 
     def test_dimension_reader(self):
-        self.assertEqual(runner.png_dimensions(self.png(640, 360).read_bytes()), (640, 360))
-        self.assertIsNone(runner.png_dimensions(self.png(640, 360, ihdr=False).read_bytes()))
-        self.assertIsNone(runner.png_dimensions(runner.PNG_MAGIC + b"\0" * 8))
+        self.assertEqual(artifacts.png_dimensions(self.png(640, 360).read_bytes()), (640, 360))
+        self.assertIsNone(artifacts.png_dimensions(self.png(640, 360, ihdr=False).read_bytes()))
+        self.assertIsNone(artifacts.png_dimensions(artifacts.PNG_MAGIC + b"\0" * 8))
 
     def test_small_png_embeds_unchanged(self):
         p = self.png(640, 360)
-        self.assertEqual(runner.embed_png(p), p.read_bytes())
+        self.assertEqual(artifacts.embed_png(p), p.read_bytes())
 
     def test_huge_claimed_size_refused_before_ffmpeg(self):
         env, marker = self.fake_ffmpeg()
         for w, h in ((60000, 60000), (8193, 10), (10, 8193), (0xFFFFFFFF, 1)):
             for pad in (0, 2_000_000):   # tiny (returned inline otherwise) and over the 1 MB embed cap (would go to ffmpeg)
-                with self.assertRaises(runner.EmbedRefused) as cm:
-                    runner.embed_png(self.png(w, h, pad), environ=env)
+                with self.assertRaises(artifacts.EmbedRefused) as cm:
+                    artifacts.embed_png(self.png(w, h, pad), environ=env)
                 self.assertEqual(cm.exception.code, "too_large", (w, h))
         self.assertFalse(marker.exists(), "ffmpeg must not run for a refused image")
 
     def test_zero_and_missing_ihdr_refused(self):
         env, marker = self.fake_ffmpeg()
         for p in (self.png(0, 10, 2_000_000), self.png(10, 0), self.png(10, 10, ihdr=False)):
-            with self.assertRaises(runner.EmbedRefused):
-                runner.embed_png(p, environ=env)
+            with self.assertRaises(artifacts.EmbedRefused):
+                artifacts.embed_png(p, environ=env)
         self.assertFalse(marker.exists())
 
     def test_limit_itself_is_allowed(self):
         p = self.png(8192, 8192)
-        self.assertEqual(runner.embed_png(p), p.read_bytes())
+        self.assertEqual(artifacts.embed_png(p), p.read_bytes())

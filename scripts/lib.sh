@@ -9,7 +9,7 @@ MCP_DIR="$ROOT/skills/narrate-mcp"
 DEFAULT_DIRS="$HOME/.claude/skills $HOME/.agents/skills"
 KNOWN_DIRS="$DEFAULT_DIRS $HOME/.codex/skills $HOME/.gemini/skills $HOME/.gemini/config/skills $HOME/.gemini/antigravity-cli/skills"
 
-# Feature flags: NARRATE_FEATURES="arabic,3d" (comma or space separated).
+# Feature flags: NARRATE_FEATURES="arabic,svg" (comma or space separated).
 # Delegates to explainer.py's FEATURES registry (defaults + -name negation); falls back to token scan if python3 is absent.
 feature_on() {
   if command -v python3 >/dev/null 2>&1 && [ -f "$EXPLAINER_DIR/explainer.py" ]; then

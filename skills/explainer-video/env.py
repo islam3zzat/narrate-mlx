@@ -54,8 +54,8 @@ MAX_WORDS = {"en": 75, "ar": 48}                       # about 30 s of narration
 TASHKEEL_MIN = 0.5                                     # share of Arabic words that should carry a vowel mark
 
 
-def die(msg: str, code: str = "error") -> None:
-    """Print `explainer: msg` and exit 1. `code` is a machine-readable reason (events.ERROR_CODES) that only the
+def die(msg: str, *, code: str) -> None:
+    """Print `explainer: msg` and exit 1. `code` is a required machine-readable reason (events.ERROR_CODES) that only the
     --events stream sees; the message and exit status do not depend on it."""
     events.error(code, msg)
     events.done(False)
@@ -93,6 +93,30 @@ def find_uv() -> str:
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
     die("uv not found. Install it: brew install uv (or set PATH)", code="tool_missing")
+
+
+_MEDIA_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
+
+
+def _find_tool(name: str) -> str:
+    """`name` via PATH, else the standard Homebrew locations (a GUI-launched server has a minimal PATH); else the bare
+    name, so a missing tool fails exactly as before (FileNotFoundError at the call)."""
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in _MEDIA_TOOL_DIRS:
+        p = Path(d) / name
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return name
+
+
+def find_ffmpeg() -> str:
+    return _find_tool("ffmpeg")
+
+
+def find_ffprobe() -> str:
+    return _find_tool("ffprobe")
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -272,9 +296,9 @@ def english_voices() -> list[str]:
     try:
         voices = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
-        die(f"{p}: cannot read the voice list: {e}")
+        die(f"{p}: cannot read the voice list: {e}", code="internal")
     if not (isinstance(voices, list) and voices and all(isinstance(v, str) for v in voices)):
-        die(f"{p}: expected a non-empty JSON array of voice names")
+        die(f"{p}: expected a non-empty JSON array of voice names", code="internal")
     return voices
 
 
@@ -406,7 +430,7 @@ def run_cli(args: list[str], stdin: str = "") -> str:
     try:
         r = run_guarded(cmd, stdin=stdin, timeout=timeout, env=env, cwd=SKILL, capture=True)
     except subprocess.TimeoutExpired:
-        die(f"cli.ts {args[0]} timed out after {timeout:.0f}s")
+        die(f"cli.ts {args[0]} timed out after {timeout:.0f}s", code="internal")
     if r.returncode != 0:
-        die(f"cli.ts {args[0]} failed: {clip_err(r.stderr)}")
+        die(f"cli.ts {args[0]} failed: {clip_err(r.stderr)}", code="internal")
     return r.stdout

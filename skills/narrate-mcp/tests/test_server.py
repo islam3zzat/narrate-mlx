@@ -14,6 +14,7 @@ from mcp import Client
 import support
 import jobs
 import policy
+import procid
 import runner
 import server
 from support import Modes, until, pid_alive
@@ -312,7 +313,7 @@ class MultiServer(ServerCase):
         child = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)
         try:
             owner = {"pid": self.dead_pid(), "started": "x"}
-            jid = self.plant("running", owner, child={"pid": child.pid, "pgid": child.pid, "started": runner.ps_started(child.pid)})
+            jid = self.plant("running", owner, child={"pid": child.pid, "pgid": child.pid, "started": procid.ps_started(child.pid)})
             async with Client(self.srv):
                 pass
             self.assertTrue(await until(lambda: child.poll() is not None, 15))
@@ -326,8 +327,8 @@ class MultiServer(ServerCase):
         other = subprocess.Popen(["/bin/sleep", "300"])  # stands in for a second live server
         victim = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)
         try:
-            owner = {"pid": other.pid, "started": runner.ps_started(other.pid)}
-            jid = self.plant("running", owner, child={"pid": victim.pid, "pgid": victim.pid, "started": runner.ps_started(victim.pid)})
+            owner = {"pid": other.pid, "started": procid.ps_started(other.pid)}
+            jid = self.plant("running", owner, child={"pid": victim.pid, "pgid": victim.pid, "started": procid.ps_started(victim.pid)})
             qid = self.plant("queued", owner)
             before = (self.root / jid / "job.json").read_bytes()
             async with Client(self.srv) as c:
@@ -523,7 +524,7 @@ class Stdio(support.TempHome, unittest.IsolatedAsyncioTestCase):
         after = self.store_rec(running)
         self.assertEqual((after["state"], after["error"], after["owner"]), ("running", None, rec["owner"]))  # nothing written for it
         self.assertEqual(self.store_rec(queued)["error"]["code"], "interrupted")
-        self.assertTrue(runner.identity_matches(child["pid"], child["started"], child["pgid"]))   # the supervisor lives on
+        self.assertTrue(procid.identity_matches(child["pid"], child["started"], child["pgid"]))   # the supervisor lives on
         self.assertFalse(runner._group_gone(child["pgid"]))
         self.assertFalse((self.root / running / "cancel").exists())
 
@@ -534,7 +535,7 @@ class Stdio(support.TempHome, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await until(lambda: self.store_rec(queued)["state"] == "cancelled", 15))
         await asyncio.sleep(1.0)
         self.assertEqual(self.store_rec(running)["state"], "running")
-        self.assertTrue(runner.identity_matches(child["pid"], child["started"], child["pgid"]))
+        self.assertTrue(procid.identity_matches(child["pid"], child["started"], child["pgid"]))
         self.assertFalse(runner._group_gone(child["pgid"]))
 
     def test_detach_switch_is_read_from_the_servers_own_environment(self):

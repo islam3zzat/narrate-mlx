@@ -24,6 +24,7 @@ from env import (
     clip_err,
     die,
     ensure_deps,
+    find_ffmpeg,
     env_timeout,
     inside,
     load_scripts,
@@ -181,7 +182,7 @@ def resolve_encode_opts(draft: bool = False) -> tuple[float, str]:
         return DRAFT_SCALE, "ultrafast"
     preset = os.environ.get("EXPLAINER_X264_PRESET", "veryfast").strip().lower() or "veryfast"
     if preset not in VALID_X264_PRESETS:
-        die(f"unknown EXPLAINER_X264_PRESET '{preset}' (valid: {', '.join(VALID_X264_PRESETS)})")
+        die(f"unknown EXPLAINER_X264_PRESET '{preset}' (valid: {', '.join(VALID_X264_PRESETS)})", code="usage")
     return 1.0, preset
 
 
@@ -254,7 +255,7 @@ def audio_tracks_for(workdir: Path, data: dict) -> list[tuple[Path, int]]:
             continue
         wav = (pub / audio_rel).resolve()
         if not inside(pub, wav):
-            die(f"audio path resolves outside {pub}: {audio_rel}")
+            die(f"audio path resolves outside {pub}: {audio_rel}", code="workdir_invalid")
         if not wav.is_file():
             die(f"missing scene audio file: {wav}", code="not_ready")
         delay_ms = round((start_frame + int(sc.get("leadFrames", 0))) * 1000 / fps)
@@ -288,7 +289,7 @@ def mux_chunks(
                     temp_ts.append(ts)
                     r = subprocess.run(
                         [
-                            "ffmpeg", "-v", "error", "-y", "-i", str(c),
+                            find_ffmpeg(), "-v", "error", "-y", "-i", str(c),
                             "-c", "copy", "-bsf:v", "h264_mp4toannexb", str(ts),
                         ],
                         capture_output=True, text=True,
@@ -340,7 +341,7 @@ def mux_chunks(
         audio_args = ["-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart"]
 
     tmp_out = out.parent / f".{out.stem}.{os.getpid()}.tmp.mp4"
-    cmd = ["ffmpeg", "-v", "error", "-y", *video_in, *audio_in, *audio_args, str(tmp_out)]
+    cmd = [find_ffmpeg(), "-v", "error", "-y", *video_in, *audio_in, *audio_args, str(tmp_out)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
@@ -612,7 +613,7 @@ def cmd_review(workdir: Path, vid: str) -> None:
     n = len(frames)
     fc = "".join(f"[{i}]scale=640:-1[s{i}];" for i in range(n)) + "".join(f"[s{i}]" for i in range(n))
     fc += f"xstack=inputs={n}:layout=" + "|".join(f"{(i % 3) * 640}_{(i // 3) * 360}" for i in range(n))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", fc, str(out)], check=True)
+    subprocess.run([find_ffmpeg(), "-v", "error", "-y", *ins, "-filter_complex", fc, str(out)], check=True)
     events.artifact("contact-sheet", out, workdir)
     print("[done]", out)
 
@@ -672,8 +673,8 @@ def _verify_scenes(workdir: Path, vid: str, data: dict, video: Path, min_db: flo
     ticker = events.Progress("verify", vid, len(targets))
     for sc, f in targets:
         grab = workdir / "out/stills" / f"{vid}-{f}-video.png"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vf", f"select=eq(n\\,{f})", "-vframes", "1", str(grab)], check=True)
-        r = subprocess.run(["ffmpeg", "-i", str(grab), "-i", str(workdir / "out/stills" / f"{vid}-{f}.png"), "-lavfi", "psnr", "-f", "null", "-"],
+        subprocess.run([find_ffmpeg(), "-v", "error", "-y", "-i", str(video), "-vf", f"select=eq(n\\,{f})", "-vframes", "1", str(grab)], check=True)
+        r = subprocess.run([find_ffmpeg(), "-i", str(grab), "-i", str(workdir / "out/stills" / f"{vid}-{f}.png"), "-lavfi", "psnr", "-f", "null", "-"],
                            capture_output=True, text=True)
         m = re.search(r"average:(\S+)", r.stderr)
         db = float(m.group(1)) if m else 0.0

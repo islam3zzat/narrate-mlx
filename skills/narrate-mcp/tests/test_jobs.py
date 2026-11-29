@@ -8,6 +8,7 @@ from pathlib import Path
 import support
 import jobs
 import policy
+import procid
 import runner
 from jobs import JobState as S
 
@@ -65,15 +66,15 @@ class Orphans(unittest.TestCase):
 
     def test_reused_pid_is_dead(self):
         me = os.getpid()
-        started = runner.ps_started(me)
+        started = procid.ps_started(me)
         self.assertTrue(started)
-        self.assertTrue(runner.alive(me, started))
-        self.assertFalse(runner.alive(me, "Thu Jan  1 00:00:00 1970"))  # same pid, different start: reused
+        self.assertTrue(procid.alive(me, started))
+        self.assertFalse(procid.alive(me, "Thu Jan  1 00:00:00 1970"))  # same pid, different start: reused
         r = rec_in(S.RUNNING, owner={"pid": me, "started": "Thu Jan  1 00:00:00 1970"})
-        self.assertTrue(jobs.is_orphan(r, runner.alive))
+        self.assertTrue(jobs.is_orphan(r, procid.alive))
         r = rec_in(S.RUNNING, owner={"pid": me, "started": started})
-        self.assertFalse(jobs.is_orphan(r, runner.alive))
-        self.assertFalse(runner.alive(2**22 + 12345, None))
+        self.assertFalse(jobs.is_orphan(r, procid.alive))
+        self.assertFalse(procid.alive(2**22 + 12345, None))
 
 
 class Rendering(unittest.TestCase):

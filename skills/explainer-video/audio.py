@@ -28,6 +28,8 @@ from env import (
     clip_err,
     die,
     env_timeout,
+    find_ffmpeg,
+    find_ffprobe,
     find_speak,
     find_uv,
     inside,
@@ -50,7 +52,7 @@ QWEN3_INSTRUCT = ("Native General American English accent with natural American 
 
 
 def wav_seconds(wav: Path) -> float:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)],
+    out = subprocess.run([find_ffprobe(), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)],
                          check=True, capture_output=True, text=True)
     return float(out.stdout.strip())
 
@@ -85,7 +87,7 @@ def loudness_gain_db(lufs: float, true_peak: float, target: float = LOUDNESS_TAR
 
 def measure_loudness(wav: Path) -> tuple[float, float] | None:
     """(integrated loudness in LUFS, true peak in dBFS) of `wav` by ffmpeg's EBU R128 measurement, or None when it is unmeasurable (silent or under 400 ms)."""
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(wav), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+    r = subprocess.run([find_ffmpeg(), "-hide_banner", "-nostats", "-i", str(wav), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True)
     if r.returncode != 0:
         die(f"loudness measurement failed for {wav.name}:\n{clip_err(r.stderr)}", code="tts_failed")
@@ -108,7 +110,7 @@ def match_loudness(wav: Path) -> float:
         return 0.0
     tmp = wav.with_name(f".{wav.stem}.norm.wav")
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", str(wav), "-af", f"volume={gain:.4f}dB", "-c:a", "pcm_s16le", str(tmp)],
+        r = subprocess.run([find_ffmpeg(), "-hide_banner", "-nostats", "-y", "-i", str(wav), "-af", f"volume={gain:.4f}dB", "-c:a", "pcm_s16le", str(tmp)],
                            capture_output=True, text=True)
         if r.returncode != 0 or _valid_wav(tmp) is None:
             die(f"loudness matching failed for {wav.name}:\n{clip_err(r.stderr)}", code="tts_failed")
@@ -299,7 +301,7 @@ def pick_voice(lang: str, vid: str, model: str | None, voice: str | None) -> tup
             txt = ref.with_suffix(".txt")
             if not txt.is_file():
                 # Without a transcript SILMA would download Whisper (~1.6 GB) to transcribe the clip.
-                die(f"voice {voice}: put the clip's transcript in {txt.name} next to it")
+                die(f"voice {voice}: put the clip's transcript in {txt.name} next to it", code="not_found")
             h = hashlib.sha256(ref.read_bytes())
             h.update(txt.read_bytes())  # the transcript changes the voice too, so it is part of the cache key
             return model, str(ref.resolve()), h.hexdigest()[:16]

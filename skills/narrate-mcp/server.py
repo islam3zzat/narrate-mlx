@@ -32,6 +32,9 @@ from pydantic import BaseModel
 import jobs
 import jobsup
 import policy
+import artifacts
+import lockwatch
+import procid
 import runner
 import toolspec
 from projects import ProjectError
@@ -172,12 +175,12 @@ class Service:
     def preflight(self) -> None:
         """Refuse to run on an unusable job root or lock directory (raises OSError)."""
         self.store.ensure_root()
-        runner.preflight_lock_dir(self.lock_dir)
+        lockwatch.preflight_lock_dir(self.lock_dir)
 
     async def start(self) -> None:
         self.preflight()
         for _ in range(3):   # an owner without a start time is presumed dead after a minute (jobs.OWNER_UNKNOWN_START_TIMEOUT_S): try hard
-            self.owner["started"] = await asyncio.to_thread(runner.ps_started, self.owner["pid"])
+            self.owner["started"] = await asyncio.to_thread(procid.ps_started, self.owner["pid"])
             if self.owner["started"]:
                 break
             await asyncio.sleep(0.1)
@@ -304,7 +307,7 @@ class Service:
         the supervisor's identity (pid + start time + pgid == pid, via /bin/ps) and a valid exit.json (read ONLY after
         owner and supervisor are both seen dead, avoiding a finish-time TOCTOU). Blocking."""
         jd = self.store.job_dir(rec["id"])
-        return jobs.adoption_status(rec, runner.alive, runner.identity_matches, lambda: jobsup.read_exit(jd) is not None, self.clock())
+        return jobs.adoption_status(rec, procid.alive, procid.identity_matches, lambda: jobsup.read_exit(jd) is not None, self.clock())
 
     async def _reap_if_orphan(self, rec: dict) -> dict:
         """Settle a non-terminal job that this server does not own, by jobs.adoption_status. A live foreign owner's jobs are
@@ -402,7 +405,7 @@ class Service:
         if S(rec["state"]) is S.SUCCEEDED:  # re-validate the artifact every time it is handed out
             if rec["kind"] == "speak":
                 jd = self.store.job_dir(rec["id"])
-                view["artifacts"] = [a for a in view["artifacts"] if runner.verify_wav(jd, a["path"]) is not None]
+                view["artifacts"] = [a for a in view["artifacts"] if artifacts.verify_wav(jd, a["path"]) is not None]
             elif self.project_store is not None:
                 try:
                     wd = self.project_store.path(rec["params"]["project"])
@@ -413,7 +416,7 @@ class Service:
                 else:
                     view["artifacts"] = [
                         a for a in view["artifacts"]
-                        if runner.verify_project_artifact(wd, a["kind"], a["path"]) is not None
+                        if artifacts.verify_project_artifact(wd, a["kind"], a["path"]) is not None
                     ]
             else:
                 view["artifacts"] = []
@@ -451,8 +454,8 @@ class Service:
             for a in view["artifacts"]:
                 if a["kind"] in ("png", "contact-sheet"):
                     try:
-                        embed_bytes = await asyncio.to_thread(runner.embed_png, Path(a["path"]), environ=self.environ)
-                    except runner.EmbedRefused as e:   # the job still succeeded: the file link stays, only the inline image is withheld
+                        embed_bytes = await asyncio.to_thread(artifacts.embed_png, Path(a["path"]), environ=self.environ)
+                    except artifacts.EmbedRefused as e:   # the job still succeeded: the file link stays, only the inline image is withheld
                         refused = f"[{e.code}] {e.message}"
                     break
         res = self._job_result(rec, is_error=is_error, embed_bytes=embed_bytes)
@@ -473,7 +476,7 @@ class Service:
     async def project_claim(self, project: str) -> dict | None:
         """The live explainer job (queued or running, on any server sharing this job store) that holds `project`, else None."""
         recs = await asyncio.to_thread(self.store.list)
-        return await asyncio.to_thread(jobs.project_claim, recs, project, runner.alive, runner.identity_matches, self.clock())
+        return await asyncio.to_thread(jobs.project_claim, recs, project, procid.alive, procid.identity_matches, self.clock())
 
     @staticmethod
     def busy_error(rec: dict) -> CallToolResult:
@@ -489,7 +492,7 @@ class Service:
         fd = self.store.lock_fd()
         try:
             recs = self.store.list()
-            c_alive, c_sup = jobs._memo_probes(runner.alive, runner.identity_matches)
+            c_alive, c_sup = jobs._memo_probes(procid.alive, procid.identity_matches)
             if project is not None:
                 busy = jobs.project_claim(recs, project, c_alive, c_sup, self.clock())
                 if busy is not None:
@@ -531,7 +534,7 @@ class Service:
             if self._closing:
                 return self.error_result("interrupted", "The server is shutting down.")
             if self.owner["started"] is None:
-                self.owner["started"] = await asyncio.to_thread(runner.ps_started, self.owner["pid"])
+                self.owner["started"] = await asyncio.to_thread(procid.ps_started, self.owner["pid"])
             if len(self._active) >= self.queue_cap:
                 return self.error_result("queue_full", f"This server already has {self.queue_cap} queued or running jobs; wait for one to finish.")
             async with contextlib.AsyncExitStack() as stack:
@@ -1046,7 +1049,7 @@ def default_service(environ: dict[str, str] | None = None, home: Path | None = N
     home = home or Path.home()
     here = Path(__file__).resolve().parent
     base = home / ".cache/narrate-mlx"
-    lock_dir = runner.resolve_lock_dir(environ, home)  # $NARRATE_LOCK_DIR from our own environment, validated
+    lock_dir = lockwatch.resolve_lock_dir(environ, home)  # $NARRATE_LOCK_DIR from our own environment, validated
     speak_dir = runner.find_speak_dir(environ, here)
     path_env = ":".join([environ.get("PATH", ""), str(home / ".local/bin"), "/opt/homebrew/bin"])
     voices: list[str] = []

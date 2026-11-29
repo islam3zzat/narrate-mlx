@@ -23,6 +23,7 @@ from typing import Callable, Mapping, Sequence
 
 import jobs
 import policy
+import safefs
 import runner
 
 MAX_STDOUT = 2_000_000
@@ -141,7 +142,7 @@ class CliRunner:
             try:
                 ev = scratch / "events.ndjson"
                 if events:
-                    os.close(os.open(ev, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+                    safefs.create_exclusive(ev)
                 (scratch / "tmp").mkdir(mode=0o700)
                 env = policy.child_env(self.environ, self.lock_dir, scratch)   # TMPDIR = scratch/tmp
                 self._with_node(env)

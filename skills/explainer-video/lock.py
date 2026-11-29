@@ -20,159 +20,57 @@ with `fcntl.flock` for the whole heavy command. The path never depends on a scri
   process orphaned from its holder (an intermediate parent died): by design it queues behind the holder. The ancestor
   walk calls `/bin/ps` by absolute path with a 1 s timeout per hop, so neither PATH nor a slow `ps` can change it.
 
-`skills/speak/heavylock.py` is a deliberate, smaller copy of this protocol (speak's uv env cannot import this
-module); `test_lock.py` checks that the two interoperate.
+The protocol itself lives in `skills/speak/heavylock.py` (standard library only, also used by `speak.py`); this module is
+a thin adapter that loads it by path on first use, so commands that never take the lock (`check`, `report`, ...) do not
+need the speak skill, plus `acquire_or_die` with explainer's error reporting. `test_lock.py` is the protocol's test suite.
 """
 from __future__ import annotations
 
 import contextlib
-import errno
-import fcntl
-import json
+import importlib.util
 import os
-import stat
-import subprocess
 import sys
-import time
 from pathlib import Path
 
+SKILL = Path(__file__).resolve().parent
 ENV_DIR = "NARRATE_LOCK_DIR"
 ENV_NOWAIT = "NARRATE_LOCK_NOWAIT"
 ENV_HELD = "NARRATE_LOCK_HELD"
-POLL_SECONDS = 0.25
+
+_impl_mod = None
 
 
-class LockBusy(Exception):
-    """The heavy lock is held by another process and we were told not to wait (or the timeout ran out)."""
-
-    def __init__(self, message: str, holder: dict | None = None):
-        super().__init__(message)
-        self.holder = holder
-
-
-def lock_path() -> Path:
-    base = os.environ.get(ENV_DIR, "").strip()
-    return (Path(base).expanduser() if base else Path.home() / ".cache/narrate-mlx") / "heavy.lock"
-
-
-def nowait_from_env() -> bool:
-    return os.environ.get(ENV_NOWAIT, "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _open_lock() -> int:
-    path = lock_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    st = os.lstat(path.parent)
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        raise OSError(f"{path.parent} is not a directory owned by you and closed to group/other writes; refusing to put the heavy lock there")
-    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+def _impl():
+    """speak's heavylock module (`$EXPLAINER_TTS_DIR` first, then the sibling skills/speak, as env.find_speak does)."""
+    global _impl_mod
+    if _impl_mod is not None:
+        return _impl_mod
+    for base in (os.environ.get("EXPLAINER_TTS_DIR"), SKILL.parent / "speak"):
+        path = Path(base) / "heavylock.py" if base else None
+        if path is not None and path.is_file():
+            mod = sys.modules.get("heavylock")
+            if mod is None or Path(getattr(mod, "__file__", "") or "").resolve() != path.resolve():
+                spec = importlib.util.spec_from_file_location("heavylock", path)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                sys.modules["heavylock"] = mod
+            if not hasattr(mod, "parse_holder"):   # an older speak checkout (no timeout/depth support) must not be driven half-way
+                raise OSError(f"{path} is too old for this explainer-video; update the speak skill or fix EXPLAINER_TTS_DIR")
+            _impl_mod = mod
+            return mod
+    raise OSError("heavylock.py not found next to explainer-video (skills/speak/heavylock.py); set EXPLAINER_TTS_DIR to the speak skill folder")
 
 
-def read_holder(fd: int) -> dict | None:
-    try:
-        raw = os.pread(fd, 4096, 0)
-        info = json.loads(raw.decode("utf-8")) if raw.strip(b"\0 \n") else None
-    except (OSError, ValueError):
-        return None
-    return info if isinstance(info, dict) and isinstance(info.get("pid"), int) else None
+def __getattr__(name: str):
+    """Everything else (LockBusy, LockUnavailable, lock_path, nowait_from_env, read_holder, ...) is speak's, loaded lazily."""
+    if name.startswith("__"):
+        raise AttributeError(name)
+    return getattr(_impl(), name)
 
 
-def _ppid(pid: int) -> int | None:
-    try:
-        out = subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=1).stdout
-        return int(out.strip())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-
-
-def _is_ancestor(pid: int) -> bool:
-    cur, seen = os.getpid(), set()
-    while cur > 1 and cur not in seen:
-        seen.add(cur)
-        cur = _ppid(cur)
-        if cur is None:
-            return False
-        if cur == pid:
-            return True
-    return False
-
-
-def _held_by_ancestor(fd: int) -> bool:
-    """True when the env token names a live ancestor that the lock file lists as holder while the lock is held."""
-    raw = os.environ.get(ENV_HELD, "").strip()
-    if not raw.isdigit():
-        return False
-    pid = int(raw)
-    info = read_holder(fd)
-    if pid == os.getpid() or not info or info["pid"] != pid or not _is_ancestor(pid):
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as e:
-        return e.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES)   # held by someone: the ancestor
-    fcntl.flock(fd, fcntl.LOCK_UN)   # nobody held it: the token is stale
-    return False
-
-
-_depth = 0
-
-
-@contextlib.contextmanager
 def heavy(label: str, wait: bool | None = None, timeout: float | None = None):
-    """Hold the heavy lock for the block. Re-entrant within a process and inside a holder's child processes."""
-    global _depth
-    if _depth:
-        _depth += 1
-        try:
-            yield
-        finally:
-            _depth -= 1
-        return
-    fd = _open_lock()
-    try:
-        if _held_by_ancestor(fd):
-            yield
-            return
-        _flock(fd, label, not nowait_from_env() if wait is None else wait, timeout)
-        prev = os.environ.get(ENV_HELD)
-        os.environ[ENV_HELD] = str(os.getpid())
-        _depth = 1
-        try:
-            yield
-        finally:
-            _depth = 0
-            if prev is None:
-                os.environ.pop(ENV_HELD, None)
-            else:
-                os.environ[ENV_HELD] = prev
-            with contextlib.suppress(OSError):
-                os.ftruncate(fd, 0)
-    finally:
-        os.close(fd)   # releases the flock
-
-
-def _flock(fd: int, label: str, wait: bool, timeout: float | None) -> None:
-    announced = False
-    deadline = None if timeout is None else time.monotonic() + timeout
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except OSError as e:
-            if e.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
-                raise
-        holder = read_holder(fd)
-        who = f"pid {holder['pid']} ({holder.get('label', '?')})" if holder else "another process"
-        if not wait:
-            raise LockBusy(f"heavy lock is held by {who}; wait for it to finish or run without --no-wait", holder)
-        if deadline is not None and time.monotonic() >= deadline:
-            raise LockBusy(f"timed out waiting for the heavy lock held by {who}", holder)
-        if not announced:
-            print(f"waiting for heavy lock held by {who}", file=sys.stderr, flush=True)
-            announced = True
-        time.sleep(POLL_SECONDS)
-    os.ftruncate(fd, 0)
-    os.pwrite(fd, json.dumps({"pid": os.getpid(), "label": label, "started": int(time.time())}).encode(), 0)
+    """Hold the heavy lock for the block (see skills/speak/heavylock.py)."""
+    return _impl().heavy(label, wait=wait, timeout=timeout)
 
 
 def acquire_or_die(label: str, no_wait: bool, die, die_code=None) -> None:
@@ -181,10 +79,15 @@ def acquire_or_die(label: str, no_wait: bool, die, die_code=None) -> None:
     if die_code is None:
         def die_code(msg, code):
             die(msg)
+    try:
+        lock_busy = _impl().LockBusy
+    except OSError as e:
+        die_code(f"cannot use the heavy lock: {e}", "lock_unusable")
+        return
     stack = contextlib.ExitStack()
     try:
         stack.enter_context(heavy(label, wait=False if no_wait else None))
-    except LockBusy as e:
+    except lock_busy as e:
         die_code(str(e), "lock_busy")
     except OSError as e:
         die_code(f"cannot use the heavy lock: {e}", "lock_unusable")

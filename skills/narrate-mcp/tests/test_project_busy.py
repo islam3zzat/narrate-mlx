@@ -13,6 +13,7 @@ import support  # puts the skill directory on sys.path before the skill modules
 import cli
 import jobs
 import policy
+import procid
 import runner
 import server
 from content import Content
@@ -113,7 +114,7 @@ class ProjectBusy(RenderCase):
         self.svc.preflight()
         victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         try:
-            started = await asyncio.to_thread(runner.ps_started, victim.pid)
+            started = await asyncio.to_thread(procid.ps_started, victim.pid)
             rec = self.svc.store.create("render", {"project": "demo"}, None, {"pid": victim.pid, "started": started}, self.svc.clock())
             self.assertEqual((await self.svc.project_claim("demo"))["id"], rec["id"])
             os.kill(victim.pid, signal.SIGKILL)  # a server killed with -9
@@ -136,7 +137,7 @@ class ProjectBusy(RenderCase):
     async def test_pid_reuse_does_not_keep_a_claim(self):
         self.svc.preflight()
         rec = self.svc.store.create("render", {"project": "demo"}, None, {"pid": os.getpid(), "started": "Thu Jan  1 00:00:00 1970"}, self.svc.clock())
-        self.assertIsNone(jobs.project_claim([rec], "demo", runner.alive))
+        self.assertIsNone(jobs.project_claim([rec], "demo", procid.alive))
 
     async def test_two_servers_sharing_one_store(self):
         self.ev_modes.mode = "hang-grandchild"
@@ -179,7 +180,7 @@ class ProjectBusy(RenderCase):
             self.assertEqual((await self.svc.project_claim("demo"))["id"], jid)
             r = await self.start(c)
             self.assertEqual(sc(r)["error"]["code"], "project_busy")
-            self.svc.owner = {"pid": os.getpid(), "started": await asyncio.to_thread(runner.ps_started, os.getpid())}
+            self.svc.owner = {"pid": os.getpid(), "started": await asyncio.to_thread(procid.ps_started, os.getpid())}
             self.svc._active.add(jid)
             await c.call_tool("job_cancel", {"id": jid})
 

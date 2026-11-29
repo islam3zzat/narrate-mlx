@@ -1,6 +1,7 @@
 """Tests for the opt-in NDJSON event stream (events.py), typed die() codes, and the Node progress writer."""
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import json
@@ -245,10 +246,34 @@ class DieCodeTests(EventsBase):
         self.assertEqual(used - set(events.ERROR_CODES), set())
 
     def test_die_message_and_status_do_not_depend_on_code(self) -> None:
-        for kw in ({}, {"code": "script_invalid"}):
+        for code in ("error", "script_invalid"):
             with self.assertRaises(SystemExit) as cm:
-                env.die("boom", **kw)
+                env.die("boom", code=code)
             self.assertEqual(cm.exception.code, "explainer: boom")
+
+    def test_die_requires_a_code(self) -> None:
+        with self.assertRaises(TypeError):
+            env.die("boom")  # type: ignore[call-arg]
+
+    def test_every_die_call_passes_a_code(self) -> None:
+        """AST lint: no `die(...)` / `ex.die(...)` call omits `code=`. Callbacks named `die` (lock.acquire_or_die's
+        parameter) are skipped: that one is the caller's callable, not env.die."""
+        missing: list[str] = []
+        for p in sorted(list(HERE.glob("*.py")) + list((HERE.parent / "narrate-mcp").glob("*.py"))):
+            if p.name.startswith("test_"):
+                continue
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            shadowed: set[int] = set()
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(a.arg == "die" for a in fn.args.args + fn.args.kwonlyargs):
+                    shadowed |= {id(n) for n in ast.walk(fn)}
+            for n in ast.walk(tree):
+                if not isinstance(n, ast.Call) or id(n) in shadowed:
+                    continue
+                name = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else None
+                if name == "die" and not any(k.arg == "code" for k in n.keywords):
+                    missing.append(f"{p.name}:{n.lineno}")
+        self.assertEqual(missing, [])
 
     def test_die_emits_error_then_done_false_once(self) -> None:
         events.set_sink(self.sink)

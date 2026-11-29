@@ -185,6 +185,53 @@ class CleanOrphansTests(unittest.TestCase):
         self.assertIn((5, signal.SIGTERM), calls)
         self.assertNotIn((5, signal.SIGKILL), calls)
 
+    def test_main_never_sigkills_a_pid_whose_start_time_changed_after_sigterm(self) -> None:
+        """Through main(): a fake `ps` whose later snapshot shows another start time for the same pid. The wiring of
+        read_identity -> still_same -> terminate_pids must withhold the SIGKILL (and the SIGTERM when it changed earlier)."""
+        real_terminate = clean_orphans.terminate_pids
+        for changes_at, expected in ((3, [signal.SIGTERM]), (2, [])):   # read_identity call 1 = listing, 2 = before SIGTERM, 3 = before SIGKILL
+            with self.subTest(identity_changes_at_call=changes_at), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                exe = tmp_path / "skills/explainer-video/node_modules/.remotion/chrome-headless-shell/m/chrome-headless-shell"
+                exe.parent.mkdir(parents=True)
+                exe.write_text("x")
+                ps_res = subprocess.CompletedProcess([], 0, stdout=f"800 1 {os.getuid()} 1000 01:00 {exe} about:blank\n", stderr="")
+                identity_calls = []
+
+                def read_identity(pid: int) -> str:
+                    identity_calls.append(pid)
+                    start = "Mon Nov 29 10:00:00 2026" if len(identity_calls) < changes_at else "Mon Nov 29 10:09:09 2026"
+                    return f"{start} {exe} about:blank"
+
+                signals: list[tuple[int, int]] = []
+                clock = [0.0]
+
+                def fake_kill(pid: int, sig: int) -> None:    # SIGTERM is ignored (the process stays), so the run escalates
+                    if sig != 0:
+                        signals.append((pid, sig))
+
+                def sleep(dt: float) -> None:
+                    clock[0] += dt
+
+                def terminate(pids, **kw):
+                    return real_terminate(pids, kill_fn=fake_kill, sleep_fn=sleep, monotonic_fn=lambda: clock[0],
+                                          term_timeout=0.1, kill_timeout=0.1, **kw)
+
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, {"NARRATE_LOCK_DIR": str(tmp_path / "nolock")}, clear=False),
+                    mock.patch("clean_orphans.subprocess.run", return_value=ps_res),
+                    mock.patch("clean_orphans.read_identity", side_effect=read_identity),
+                    mock.patch("clean_orphans.terminate_pids", side_effect=terminate),
+                    contextlib.redirect_stdout(out),
+                    contextlib.redirect_stderr(err),
+                ):
+                    rc = clean_orphans.main(["--repo-root", str(tmp_path), "--confirm"])
+                self.assertEqual(rc, 0, err.getvalue())
+                self.assertEqual([sig for _, sig in signals], expected)
+                self.assertNotIn(signal.SIGKILL, [sig for _, sig in signals])
+                self.assertIn("PID(s) 800 changed identity since listing", err.getvalue())
+
     def test_main_is_list_only_without_confirm(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

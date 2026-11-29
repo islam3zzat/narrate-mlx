@@ -19,7 +19,7 @@ import {BuiltinScriptSchema, ScriptSchema} from './schema';
 import {VisualSchema, REGISTRY, describe, lintScene, type VisualType} from './visuals/registry';
 import {CAPABILITIES} from './visuals/capabilities';
 import {CATALOG} from './visuals/catalog';
-import type {CatalogVariant} from './visuals/catalog-types';
+import type {AnyCatalogVariant, CatalogVariant} from './visuals/catalog-types';
 import constants from './constants.json';
 import {lintVisualDir} from './visual-lint';
 import {renderFixPronunciationPrompt, renderMakeExplainerPrompt, splice, visualDocs, visualsSection} from './docs';
@@ -248,7 +248,7 @@ if (cmd === 'schema') {
   const t = slug as VisualType;
   const entry = CATALOG[t];
   const caps = CAPABILITIES[t];
-  const toProps = (v: any) => ({
+  const toProps = (v: AnyCatalogVariant) => ({
     type: t,
     variantLabel: v.label,
     theme: v.theme ?? 'cel-sky',

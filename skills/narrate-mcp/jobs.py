@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+import safefs
 from policy import EXPLAINER_JOB_KINDS, JOB_ID_RE, JOB_KINDS, is_job_id
 
 RECORD_VERSION = 2
@@ -379,9 +380,7 @@ class JobStore:
             try:
                 os.mkdir(d / "tmp", 0o700)
                 if text is not None:
-                    fd = os.open(d / "input.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                    with os.fdopen(fd, "wb") as f:
-                        f.write(text.encode("utf-8"))
+                    safefs.create_exclusive(d / "input.txt", text.encode("utf-8"))
                 rec = new_record(job_id, kind, params, owner, now)
                 self.save(rec)
             except BaseException:
@@ -411,20 +410,7 @@ class JobStore:
         if d is None:
             raise FileNotFoundError(rec["id"])
         data = json.dumps(rec, separators=(",", ":"), ensure_ascii=True).encode()
-        tmp = d / f".job.json.{secrets.token_hex(4)}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, d / "job.json")
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        safefs.write_atomic(d / "job.json", data)
         if is_terminal(rec):
             self.clean_tmp(rec["id"])
 
@@ -435,19 +421,13 @@ class JobStore:
         d = self._checked_dir(job_id)
         if d is None:
             return None
-        try:
-            fd = os.open(d / "job.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError:
+        raw = safefs.read_small(d / "job.json", MAX_RECORD_BYTES)
+        if raw is None:
             return None
         try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > MAX_RECORD_BYTES:
-                return None
-            rec = json.loads(os.read(fd, MAX_RECORD_BYTES + 1).decode("utf-8"))
-        except (OSError, ValueError):
+            rec = json.loads(raw.decode("utf-8"))
+        except ValueError:
             return None
-        finally:
-            os.close(fd)
         return rec if _valid_record(rec, job_id) else None
 
     def lock_fd(self) -> int:

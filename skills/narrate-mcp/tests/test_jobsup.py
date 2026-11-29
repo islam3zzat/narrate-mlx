@@ -18,6 +18,7 @@ import support
 import jobs
 import jobsup
 import policy
+import procid
 import runner
 from support import until, pid_alive
 
@@ -153,9 +154,10 @@ class Survival(SupCase):
         self.assertEqual(sorted(p.name for p in self.jd.iterdir() if p.name.endswith(".tmp")), [])
         shutil.rmtree(self.jd)
         self.jd.mkdir(mode=0o700)
-        self.start([sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGABRT)"])
+        # SIGUSR1 (default action: terminate) rather than SIGABRT: an aborting Python.app raises the macOS crash dialog.
+        self.start([sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGUSR1)"])
         ex = self.exit_info()
-        self.assertEqual((ex["code"], ex["signal"]), (None, int(signal.SIGABRT)))
+        self.assertEqual((ex["code"], ex["signal"]), (None, int(signal.SIGUSR1)))
 
     def test_sighup_and_sigpipe_do_not_stop_the_supervisor(self):
         info = self.start(sleep_cli(1.0, 5))
@@ -433,7 +435,7 @@ class RunnerSupervised(support.TempHome, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(child["pgid"], child["pid"])
         self.assertEqual(os.getpgid(child["pid"]), child["pid"])
         self.assertEqual(ppid_of(child["pid"]), 1)   # not our child although we started it
-        self.assertEqual(child["started"], runner.ps_started(child["pid"]))
+        self.assertEqual(child["started"], procid.ps_started(child["pid"]))
         self.assertTrue(await until((self.root / rec["id"] / "cli.pid").exists, 15))
         self.assertEqual(os.getpgid(int((self.root / rec["id"] / "cli.pid").read_text())), child["pgid"])  # the CLI is in the job group
         fin = await asyncio.wait_for(task, 20)
@@ -549,13 +551,13 @@ class Identity(support.TempHome, unittest.IsolatedAsyncioTestCase):
     async def test_nothing_is_signalled_without_a_provable_supervisor(self):
         p = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)
         try:
-            started = runner.ps_started(p.pid)
-            self.assertTrue(runner.identity_matches(p.pid, started, p.pid))
-            self.assertFalse(runner.identity_matches(p.pid, None, p.pid))        # unknown start time proves nothing
-            self.assertFalse(runner.identity_matches(p.pid, "", p.pid))
-            self.assertFalse(runner.identity_matches(p.pid, "Thu Jan  1 00:00:00 1970", p.pid))
-            self.assertFalse(runner.identity_matches(p.pid, started, p.pid + 1))  # pgid != pid
-            self.assertFalse(runner.identity_matches(1, started, 1))
+            started = procid.ps_started(p.pid)
+            self.assertTrue(procid.identity_matches(p.pid, started, p.pid))
+            self.assertFalse(procid.identity_matches(p.pid, None, p.pid))        # unknown start time proves nothing
+            self.assertFalse(procid.identity_matches(p.pid, "", p.pid))
+            self.assertFalse(procid.identity_matches(p.pid, "Thu Jan  1 00:00:00 1970", p.pid))
+            self.assertFalse(procid.identity_matches(p.pid, started, p.pid + 1))  # pgid != pid
+            self.assertFalse(procid.identity_matches(1, started, 1))
             for bad in (runner.Sup(p.pid, p.pid, None), runner.Sup(p.pid, p.pid, "Thu Jan  1 00:00:00 1970")):
                 self.assertFalse(await runner.kill_supervised(bad, 0.2))
                 self.assertIsNone(p.poll())   # neither SIGTERM nor a group SIGKILL
@@ -604,7 +606,7 @@ class RestartReap(support.TempHome, unittest.IsolatedAsyncioTestCase):
     async def test_reap_orphan_child_sends_the_cli_one_sigterm(self):
         store, rec, jd, sup = await self.start_orphan()
         full = {**rec, "state": "running", "began": time.time(),
-                "child": {"pid": sup["pid"], "pgid": sup["pgid"], "started": runner.ps_started(sup["pid"]), "sup": True}}
+                "child": {"pid": sup["pid"], "pgid": sup["pgid"], "started": procid.ps_started(sup["pid"]), "sup": True}}
         self.assertTrue(await runner.reap_orphan_child({**full, "owner": {"pid": 1, "started": "x"}}, 3.0))
         self.assertTrue(group_gone(sup["pgid"]))
         self.assertEqual((jd / "terms").read_text(), "T")   # kill_group would have made it "TT"
@@ -650,7 +652,7 @@ class OrphansWithSupervisor(support.TempHome, unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await until((jd / "cli.pid").exists, 15))
             cli = int((jd / "cli.pid").read_text())
             store.save({**rec, "state": "running", "began": time.time(),
-                        "child": {"pid": sup["pid"], "pgid": sup["pgid"], "started": runner.ps_started(sup["pid"]), "sup": True}})
+                        "child": {"pid": sup["pid"], "pgid": sup["pgid"], "started": procid.ps_started(sup["pid"]), "sup": True}})
             svc = self.make_service()
             await svc.start()
             try:

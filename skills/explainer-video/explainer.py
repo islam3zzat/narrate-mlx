@@ -204,7 +204,7 @@ def cmd_init(workdir: Path, lang: str = "en", style: str | None = None) -> None:
     if style and style != DEFAULT_STYLE:
         style_path = find_style(style, workdir)   # unknown style: error with the list
         if lang != "en":
-            die("style skeletons are English; use --lang en")
+            die("style skeletons are English; use --lang en", code="usage")
     (workdir / "scripts").mkdir(parents=True, exist_ok=True)
     dest = workdir / "scripts/example.json"
     is_builtin_style = style_path is not None and style_path.parent == STYLES_DIR

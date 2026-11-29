@@ -63,6 +63,14 @@ class FeatureWarningIdentity(unittest.TestCase):
                          "warning: feature(s) styles no longer exist (always on); remove them from --features / NARRATE_FEATURES\n"
                          "warning: unknown feature(s) in NARRATE_FEATURES: bogus\n")
 
+    def test_removed_flag_3d_is_rejected_on_the_command_line_and_warned_in_the_environment(self):
+        r = run("features", "--features", "3d")
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stderr.startswith("explainer: unknown feature(s): 3d. Known: "))
+        r = run("features", "--json", env_extra={"NARRATE_FEATURES": "3d"})
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stderr, "warning: unknown feature(s) in NARRATE_FEATURES: 3d\n")
+
 
 class PronounceIdentity(unittest.TestCase):
     def setUp(self):
