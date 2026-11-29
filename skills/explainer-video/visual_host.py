@@ -1,6 +1,7 @@
 """Visual scaffolding and zero-TTS visual verification (`explainer.py visual init|check`). Stdlib only."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import events
 from env import (
     SKILL,
     announce_browser_download_if_missing,
@@ -30,6 +32,7 @@ LOCAL_STAGE = SKILL / "src/visuals-local"
 TEMPLATE_DIR = SKILL / "templates/visual"
 VISUAL_TEMPLATES = ("basic", "algo")
 _TOKEN_RE = re.compile(r"__([A-Z]+)__")
+_SYNC_LOCK = ".sync.lock"
 _REQUIRED_VISUAL_FILES = ("capabilities.ts", "schema.ts", "semantics.ts", "meta.ts", "catalog.ts")
 _MIRROR_SUFFIXES = (".ts", ".tsx", ".json")
 _RESERVED_TS_WORDS = {
@@ -72,7 +75,7 @@ def _write_if_changed(dest: Path, data: bytes) -> None:
 def validate_slug(slug: str) -> str:
     """Validate a visual type slug (`^[a-z][a-z0-9-]{1,31}$`, no path separators)."""
     if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
-        die(f"invalid visual slug {slug!r}: must match ^[a-z][a-z0-9-]{{1,31}}$")
+        die(f"invalid visual slug {slug!r}: must match ^[a-z][a-z0-9-]{{1,31}}$", code="usage")
     return slug
 
 
@@ -202,6 +205,15 @@ def _local_bridge_contents(entries: list[dict]) -> dict[str, str]:
 def sync_local_visuals() -> list[str]:
     """Mirror valid user-local visuals into gitignored `src/visuals-local/` and emit local bridges."""
     LOCAL_STAGE.mkdir(parents=True, exist_ok=True)
+    lfd = os.open(LOCAL_STAGE / _SYNC_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lfd, fcntl.LOCK_EX)
+        return _sync_local_visuals_locked()
+    finally:
+        os.close(lfd)
+
+
+def _sync_local_visuals_locked() -> list[str]:
     user_dir = user_visuals_dir()
     builtin_dir = SKILL / "src/visuals"
 
@@ -222,8 +234,10 @@ def sync_local_visuals() -> list[str]:
             source_dirs[slug] = d
             entries.append(_local_entry(slug, has2d=has2d, has3d=has3d))
 
-    bridge_names = {"capabilities.ts", "registry.ts", "views.tsx", "catalog.ts"}
+    bridge_names = {"capabilities.ts", "registry.ts", "views.tsx", "catalog.ts", _SYNC_LOCK}
     for child in list(LOCAL_STAGE.iterdir()):
+        if child.name == _SYNC_LOCK:
+            continue
         if child.is_dir() and child.name not in source_dirs:
             shutil.rmtree(child)
         elif child.is_file() and child.name not in bridge_names:
@@ -325,6 +339,37 @@ def cmd_visual_list(as_json: bool = False) -> None:
         print(f"user-local (0): {user_dir or 'disabled'}")
 
 
+def cmd_visual_docs(visual_type: str | None = None, as_json: bool = False) -> None:
+    """Show fields, capabilities, and rules for one visual type or all types."""
+    if visual_type is not None and visual_type.startswith("-"):
+        die(f"invalid visual type {visual_type!r}", code="usage")
+    sync_local_visuals()
+    raw = run_cli(["visual-docs", *([visual_type] if visual_type is not None else [])])
+    if as_json:
+        print(raw.rstrip())
+        return
+    types = json.loads(raw).get("types", [])
+    blocks: list[str] = []
+    for entry in types:
+        cap = entry.get("capabilities") or {}
+        modes = "/".join(cap.get("modes") or [])
+        cont = "2D only" if cap.get("continues") else ("whiteboard only" if cap.get("boardContinues") else "no")
+        focus = {"both": "2D and 3D", "2d": "2D only"}.get(cap.get("focus"), "no")
+        rtl = "mirrored" if cap.get("rtl") == "yes" else "not mirrored"
+        lines = [
+            f"## {entry['type']}",
+            f"Use: {entry['use']}",
+            f"Fields: {entry['fields']}",
+            f"Supports: modes={modes}, continues={cont}, focus={focus}, rtl={rtl}",
+        ]
+        rules = entry.get("rules") or []
+        if rules:
+            lines.append("Rules:")
+            lines.extend(f"- {r}" for r in rules)
+        blocks.append("\n".join(lines))
+    print("\n\n".join(blocks))
+
+
 def cmd_visual_promote(slug: str) -> None:
     """Promote a user-local visual from `~/.config/explainer-video/visuals/<slug>/` into built-in `src/visuals/<slug>/`."""
     validate_slug(slug)
@@ -382,8 +427,9 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
     local_dir = LOCAL_STAGE / slug
     if not builtin_dir.is_dir() and not local_dir.is_dir():
         user_dir = user_visuals_dir()
-        die(f"visual '{slug}' not found in {builtin_dir.parent} or {user_dir}")
+        die(f"visual '{slug}' not found in {builtin_dir.parent} or {user_dir}", code="not_found")
 
+    events.stage("visual_check")
     env = tool_env()
     ensure_deps(env)
     timeout = env_timeout("EXPLAINER_RENDER_TIMEOUT", 600.0)
@@ -448,7 +494,7 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
         }
         node = shutil.which("node", path=env.get("PATH"))
         if not node:
-            die("node not found")
+            die("node not found", code="tool_missing")
         try:
             r = run_guarded(
                 [node, str(SKILL / "src/still-worker.mjs")],
@@ -459,9 +505,9 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
                 capture=True,
             )
         except subprocess.TimeoutExpired:
-            die(f"visual check render timed out after {timeout:.0f}s")
+            die(f"visual check render timed out after {timeout:.0f}s", code="render_failed")
         if r.returncode != 0:
-            die(f"still-worker failed:\n{clip_err(r.stderr)}")
+            die(f"still-worker failed:\n{clip_err(r.stderr)}", code="render_failed")
 
         det_a = _pix_md5(tmp / f"tile_{det_tile_idx:03d}.png")
         det_b = _pix_md5(det_dup)
@@ -482,4 +528,6 @@ def cmd_visual_check(slug: str, out_png: Path | None = None, no_render: bool = F
         if ff.returncode != 0:
             die(f"ffmpeg contact sheet failed: {ff.stderr.strip()}")
 
+    # only the default location is reported: a caller-chosen --out outside out/ is not echoed back as an artifact
+    events.artifact("contact-sheet", target_sheet, SKILL / "out")
     print(f"[ok] visual check {slug}: determinism MD5 verified ({len(specs)} frames); contact sheet -> {target_sheet}")

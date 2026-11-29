@@ -715,7 +715,7 @@
     "code": "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running\n  Running --> Done"
    },
    "mermaidRendered": {
-    "svg": "mermaid/ae1ae81b7d394ff34323a3a4.svg"
+    "svg": "mermaid/8dec0ca7b34163b67b0d6f4c.svg"
    },
    "audio": "audio/edge3d/s10.wav",
    "durationSec": 3.05,

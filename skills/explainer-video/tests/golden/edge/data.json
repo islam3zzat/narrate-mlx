@@ -728,7 +728,7 @@
     "caption": "Plain mermaid"
    },
    "mermaidRendered": {
-    "svg": "mermaid/88bd4a98727574bf275f9221.svg"
+    "svg": "mermaid/190bb16ac4e38ffa15fc6aa5.svg"
    },
    "audio": "audio/edge/s10.wav",
    "durationSec": 3.05,
@@ -802,13 +802,13 @@
     }
    ],
    "mermaidRendered": {
-    "svg": "mermaid/459d06b7a12a0e31fb38b395.svg",
+    "svg": "mermaid/ada7e982656532bbf10e8726.svg",
     "layout": {
      "vb": [
-      0,
-      0,
-      199.28,
-      338
+      4,
+      4,
+      168,
+      294
      ],
      "parts": [
       {
@@ -817,10 +817,10 @@
        "anim": "pop",
        "slot": true,
        "file": "p0.svg",
-       "x": 15.81,
-       "y": 8,
-       "w": 167.66,
-       "h": 74
+       "x": 12,
+       "y": 12,
+       "w": 152,
+       "h": 66
       },
       {
        "name": "Server",
@@ -828,10 +828,10 @@
        "anim": "pop",
        "slot": true,
        "file": "p1.svg",
-       "x": 27.2,
-       "y": 132,
-       "w": 144.88,
-       "h": 74
+       "x": 12,
+       "y": 118,
+       "w": 152,
+       "h": 66
       },
       {
        "name": "Database",
@@ -839,10 +839,10 @@
        "anim": "pop",
        "slot": true,
        "file": "p2.svg",
-       "x": 8,
-       "y": 256,
-       "w": 183.28,
-       "h": 74
+       "x": 12,
+       "y": 224,
+       "w": 152,
+       "h": 66
       },
       {
        "name": "Browser->Server",
@@ -850,17 +850,17 @@
        "anim": "draw",
        "slot": false,
        "file": "p3.svg",
-       "x": 99.64,
-       "y": 82,
+       "x": 88,
+       "y": 78,
        "w": 0,
-       "h": 46,
+       "h": 36,
        "from": "Browser",
        "to": "Server",
        "after": [
         "Browser",
         "Server"
        ],
-       "d": "M99.641,82L99.641,86.167C99.641,90.333,99.641,98.667,99.641,106.333C99.641,114,99.641,121,99.641,124.5L99.641,128",
+       "d": "M88,78L88,114",
        "dx": 0,
        "dy": 0
       },
@@ -870,22 +870,22 @@
        "anim": "draw",
        "slot": false,
        "file": "p4.svg",
-       "x": 99.64,
-       "y": 206,
+       "x": 88,
+       "y": 184,
        "w": 0,
-       "h": 46,
+       "h": 36,
        "from": "Server",
        "to": "Database",
        "after": [
         "Server",
         "Database"
        ],
-       "d": "M99.641,206L99.641,210.167C99.641,214.333,99.641,222.667,99.641,230.333C99.641,238,99.641,245,99.641,248.5L99.641,252",
+       "d": "M88,184L88,220",
        "dx": 0,
        "dy": 0
       }
      ],
-     "dir": "mermaid/459d06b7a12a0e31fb38b395"
+     "dir": "mermaid/ada7e982656532bbf10e8726"
     }
    },
    "audio": "audio/edge/s11.wav",
@@ -1858,7 +1858,7 @@
     "code": "pie title Time\n  \"Waiting\" : 60\n  \"Compute\" : 40"
    },
    "mermaidRendered": {
-    "svg": "mermaid/844796092975d2a83930cb67.svg",
+    "svg": "mermaid/958a512c067ec0d813042a21.svg",
     "layout": {
      "vb": [
       0,
@@ -1894,7 +1894,7 @@
        "oy": 225
       }
      ],
-     "dir": "mermaid/844796092975d2a83930cb67"
+     "dir": "mermaid/958a512c067ec0d813042a21"
     }
    },
    "audio": "audio/edge/s18.wav",

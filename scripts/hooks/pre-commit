@@ -12,9 +12,9 @@ if [ "$branch" = "main" ] && [ "${ALLOW_MAIN:-0}" != "1" ] && [ ! -f "$git_dir/M
 fi
 
 staged="$(git diff --cached --name-only --diff-filter=ACMR)"
-if echo "$staged" | grep -qE '^skills/explainer-video/src/.*(meta|schema|styles|docs|capabilities|registry)\.ts$'; then
+if echo "$staged" | grep -qE '^(skills/explainer-video/src/.*(meta|schema|styles|docs|capabilities|registry|gen-visuals|views|catalog|boards)\.ts|skills/explainer-video/src/visuals/views\.tsx|skills/explainer-video/src/visuals/order\.json|skills/explainer-video/SKILL\.md|skills/explainer-video/references/(presentation|authoring|pronunciation-rules)\.md|skills/explainer-video/schema/(script|style)\.schema\.json|skills/narrate-mcp/prompts/[^/]+\.md)$'; then
   if ! (cd "$EXPLAINER_DIR" && node_modules/.bin/tsx src/cli.ts check-generated); then
-    bad "generated SKILL.md / JSON schemas are stale; run 'make docs' and re-stage"
+    bad "generated SKILL.md / MCP prompts / JSON schemas are stale; run 'make docs' and re-stage"
     exit 1
   fi
 fi

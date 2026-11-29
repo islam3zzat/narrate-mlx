@@ -6,10 +6,10 @@ export const meta: Meta<'figure'> = {
   type: 'figure',
   capabilities,
   docs: {
-    fields: '`heading`, `src` (relative `.png`|`.jpg`|`.jpeg`|`.svg` inside `<workdir>`), `alt`, `aspect?`, `regions?[{id?, label, x, y, w, h, zoom?, tone?, note?}]` (1 to 6 normalized `0..1` boxes), `caption?`',
+    fields: '`heading`, `src` (relative `.png`|`.jpg`|`.jpeg`|`.svg` inside the project), `alt`, `aspect?`, `regions?[{id?, label, x, y, w, h, zoom?, tone?, note?}]` (1 to 6 normalized `0..1` boxes), `caption?`',
     use: 'local paper figures, diagrams, qualitative examples, or micrographs with narration-timed dim-outside spotlights, camera pan/zoom, and plain callout labels',
     rules: [
-      'Security confinement: `src` must be a relative POSIX path inside `<workdir>` (no `..`, leading `/`, `\\`, symlinks, URL schemes, or >10 MB files) and is validated & staged into `public/figures/` by `explainer.py`. SVG assets render via `<Img>` (never raw inline HTML).',
+      'Security confinement: `src` must be a relative POSIX path inside the project directory (no `..`, leading `/`, `\\`, symlinks, URL schemes, or >10 MB files) and is validated & staged into `public/figures/` before rendering. SVG assets render via `<Img>` (never raw inline HTML).',
       '`regions` define normalized `[0..1]` callout boxes that trigger in listed order as each `label` is spoken, dimming outside areas and zooming cleanly (`zoom` 1..3.5).',
       '`focus` accepts region `id`s to jump spotlight & camera zoom directly onto specific regions. Image coordinates stay LTR.',
     ],

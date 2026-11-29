@@ -32,17 +32,21 @@ CORPUS = HERE / "corpus"
 GOLDEN = HERE / "golden"
 ROOT = SKILL.parent.parent
 PSNR_3D_MIN = float(os.environ.get("PSNR_3D_MIN", "40"))
-ENV = {**os.environ, "HF_HUB_OFFLINE": "1"}
+def env() -> dict:
+    """Built per call: must carry NARRATE_LOCK_HELD, which is set only once main() holds the heavy lock."""
+    # event lines would land in the stored check.txt stderr if a wrapper left NARRATE_EVENTS* set
+    return {**{k: v for k, v in os.environ.items() if not k.startswith("NARRATE_EVENTS")}, "HF_HUB_OFFLINE": "1"}
 JOBS = max(1, int(os.environ.get("GOLDEN_JOBS", "4")))
 JOBS_3D = max(1, min(JOBS, int(os.environ.get("GOLDEN_JOBS_3D", "2"))))  # 3D: GPU-heavy, one 4-tab render once hung
 
 sys.path.insert(0, str(SKILL))
 import env as ev_env  # noqa: E402  (stdlib only; node/browser discovery)
+import lock  # noqa: E402  (the shared heavy lock; explainer.py children inherit it)
 import render  # noqa: E402  (stdlib only; prepare_still + serial_md5 fallback via render.still_frame)
 
 
 def sh(args, **kw):
-    return subprocess.run(args, capture_output=True, text=True, env=ENV, **kw)
+    return subprocess.run(args, capture_output=True, text=True, env=env(), **kw)
 
 
 def norm(s: str) -> str:
@@ -168,7 +172,7 @@ def prepare_batch(dest_by_vid: dict[str, Path], workers: int = 6) -> dict[str, d
     (shim / "uv").write_text("#!/bin/sh\necho 'audio is not cached: run make golden-audio' >&2\nexit 99\n")
     (shim / "uv").chmod(0o755)
     ar = subprocess.run([py, str(SKILL / "explainer.py"), "audio", str(CORPUS), *vids], capture_output=True, text=True,
-                        env={**ENV, "PATH": f"{shim}:{ENV['PATH']}"})
+                        env={**env(), "PATH": f"{shim}:{os.environ['PATH']}"})
     if ar.returncode:
         sys.exit(f"audio step failed (would re-synthesize?):\n{ar.stderr[-600:]}")
 
@@ -468,6 +472,7 @@ def parse_compare_args(argv: list[str]) -> tuple[set[str] | None, set[str] | Non
 
 
 if __name__ == "__main__":
+    lock.acquire_or_die("golden " + sys.argv[1], lock.nowait_from_env(), ev_env.die)
     if sys.argv[1] == "compare":
         t_arg, v_arg, no_st = parse_compare_args(sys.argv[2:])
         compare(only_types=t_arg, only_videos=v_arg, no_stills=no_st)

@@ -2,8 +2,8 @@
 
 Read this before planning any video. These rules hold for any audience. An audience file
 (e.g. `teaching.md` for learners, when it exists) adds to them; it never replaces them.
-Style playbooks in `styles/<name>.md` (see `explainer.py styles`) are audience files too: they add to this one.
-Mechanics (script format, visual types, word limits, commands) live in `SKILL.md`.
+Style playbooks in `styles/<name>.md` are audience files too: they add to this one.
+Mechanics (script format, visual types, word limits, workflows) live in the Authoring Guide.
 
 Most of these come from multimedia-learning research (Mayer) and ordinary good presenting.
 
@@ -32,7 +32,7 @@ Most of these come from multimedia-learning research (Mayer) and ordinary good p
 
 ## Visuals
 - **Show structure as a diagram, not as text.** Use a flow, hierarchy, relationship or exchange
-  diagram whenever the content has that shape. `SKILL.md` maps each structure to a visual type.
+  diagram whenever the content has that shape. The visual types catalog maps each structure to a visual type.
 - **Signal.** Point at what matters (`focus`) only when the narration does.
 - **No redundancy.** On-screen text is a short cue, not the spoken sentence; captions already
   show that.

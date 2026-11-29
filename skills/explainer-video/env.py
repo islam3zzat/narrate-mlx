@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import events
+
 SKILL = Path(__file__).resolve().parent
 _CONSTANTS = json.loads((SKILL / "src/constants.json").read_text(encoding="utf-8"))
 
@@ -52,8 +54,29 @@ MAX_WORDS = {"en": 75, "ar": 48}                       # about 30 s of narration
 TASHKEEL_MIN = 0.5                                     # share of Arabic words that should carry a vowel mark
 
 
-def die(msg: str) -> None:
+def die(msg: str, code: str = "error") -> None:
+    """Print `explainer: msg` and exit 1. `code` is a machine-readable reason (events.ERROR_CODES) that only the
+    --events stream sees; the message and exit status do not depend on it."""
+    events.error(code, msg)
+    events.done(False)
     sys.exit(f"explainer: {msg}")
+
+
+_WARNINGS: list[str] = []
+MAX_COLLECTED_WARNINGS = 500
+
+
+def warn(msg: str, flush: bool = False) -> None:
+    """Print `warning: {msg}` to stderr exactly as before, and additionally report it as a `warning` event (events.py)
+    and keep it in a collector (`collected_warnings`) for `check --json`. Output with events off is unchanged."""
+    print(f"warning: {msg}", file=sys.stderr, flush=flush)
+    events.warning("warning", msg)
+    if len(_WARNINGS) < MAX_COLLECTED_WARNINGS:
+        _WARNINGS.append(msg)
+
+
+def collected_warnings() -> list[str]:
+    return list(_WARNINGS)
 
 
 def cli_hint(*parts: object) -> str:
@@ -69,7 +92,7 @@ def find_uv() -> str:
     for p in (Path.home() / ".local/bin/uv", Path("/opt/homebrew/bin/uv"), Path("/usr/local/bin/uv")):
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
-    die("uv not found. Install it: brew install uv (or set PATH)")
+    die("uv not found. Install it: brew install uv (or set PATH)", code="tool_missing")
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -96,7 +119,7 @@ def sync_uv_env(project: Path, env: dict | None = None, quiet: bool = True) -> N
     cmd = [find_uv(), "sync", *(["--quiet"] if quiet else []), "--project", str(project)]
     if subprocess.run(cmd, env=env, stdout=sys.stderr).returncode == 0:
         return
-    print("warning: uv sync failed; retrying with system TLS certificates", file=sys.stderr, flush=True)
+    warn("uv sync failed; retrying with system TLS certificates", flush=True)
     subprocess.run([*cmd, "--system-certs"], env=env, stdout=sys.stderr, check=True)
 
 
@@ -115,7 +138,7 @@ def tool_env() -> dict:
         versions = sorted((Path.home() / ".nvm/versions/node").glob("v*/bin/node"),
                           key=lambda p: [int(x) for x in re.findall(r"\d+", p.parts[-3])])
         if not versions:
-            die("node not found. Install Node.js (brew install node).")
+            die("node not found. Install Node.js (brew install node).", code="tool_missing")
         env["PATH"] = f"{versions[-1].parent}{os.pathsep}{env.get('PATH', '')}"
     return env
 
@@ -240,7 +263,7 @@ def find_speak() -> Path:
         if c and (Path(c) / "speak.py").exists():
             return Path(c).resolve()
     die("'speak' skill not found next to explainer-video. Set EXPLAINER_TTS_DIR to its folder "
-        "(the one containing speak.py).")
+        "(the one containing speak.py).", code="tool_missing")
 
 
 def english_voices() -> list[str]:
@@ -255,21 +278,35 @@ def english_voices() -> list[str]:
     return voices
 
 
-def load_scripts(workdir: Path, ids: list[str]) -> list[tuple[str, dict]]:
+SCRIPT_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")   # an id given with `check --candidate` (the MCP server's rule for script ids)
+
+
+def load_scripts(workdir: Path, ids: list[str], candidate: tuple[str, dict] | None = None,
+                 allow_empty: bool = False) -> list[tuple[str, dict]]:
+    """The workdir's scripts as (id, script), optionally narrowed to `ids`. `candidate` (id, script) stands in for the file of that
+    id, or is added when there is none (`check --candidate`: validate a script before it is written); it needs no scripts/ dir."""
     found = sorted((workdir / "scripts").glob("*.json"))
-    if not found:
-        die(f"no scripts in {workdir / 'scripts'}. Run: {cli_hint('init', workdir)}")
+    if not found and candidate is None:
+        if allow_empty and not ids:
+            return []
+        die(f"no scripts in {workdir / 'scripts'}. Run: {cli_hint('init', workdir)}", code="workdir_invalid")
     out = []
     for p in found:
         if ids and p.stem not in ids:
             continue
+        if candidate is not None and p.stem == candidate[0]:
+            continue
         try:
             out.append((p.stem, json.loads(p.read_text(encoding="utf-8"))))
         except json.JSONDecodeError as e:
-            die(f"{p.name}: invalid JSON: {e}")
+            die(f"{p.name}: invalid JSON: {e}", code="script_invalid")
+    if candidate is not None and (not ids or candidate[0] in ids):
+        out.append(candidate)
+        out.sort(key=lambda t: t[0] + ".json")   # the file order of the real directory
     if ids and len(out) != len(set(ids)):
+        have = [p.stem for p in found] + ([candidate[0]] if candidate is not None and candidate[0] not in {p.stem for p in found} else [])
         die(f"unknown video id(s): {sorted(set(ids) - {i for i, _ in out})}. "
-            f"Available: {[p.stem for p in found]}")
+            f"Available: {have}", code="not_found")
     return out
 
 
@@ -301,6 +338,7 @@ def run_guarded(
     cwd: Path | None = None,
     capture: bool = True,
     capture_stderr: bool | None = None,
+    kill_grace: float = 2.0,
 ) -> subprocess.CompletedProcess:
     """Run a non-interactive subprocess in its own process group so timeouts/interrupts reap child browsers cleanly."""
     cap_err = capture if capture_stderr is None else capture_stderr
@@ -323,7 +361,7 @@ def run_guarded(
         except (ProcessLookupError, PermissionError, OSError):
             pass
         try:
-            so, se = p.communicate(timeout=2)
+            so, se = p.communicate(timeout=kill_grace)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
@@ -341,7 +379,7 @@ def run_guarded(
         except (ProcessLookupError, PermissionError, OSError):
             pass
         try:
-            p.wait(timeout=2)
+            p.wait(timeout=kill_grace)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(p.pid, signal.SIGKILL)

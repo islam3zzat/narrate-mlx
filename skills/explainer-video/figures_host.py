@@ -7,7 +7,7 @@ import struct
 import sys
 from pathlib import Path, PurePosixPath
 
-from env import atomic_write_bytes, inside
+from env import atomic_write_bytes, inside, warn
 
 MAX_FIGURE_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_EXTS = {".png", ".jpg", ".jpeg", ".svg"}
@@ -166,10 +166,7 @@ def _warn_aspect_mismatch(where: str, v: dict, nat: float | None) -> None:
     explicit = v.get("aspect")
     if isinstance(explicit, (int, float)) and explicit > 0:
         if abs(explicit - nat) / nat > 0.05:
-            print(
-                f"warning: {where}: figure aspect {explicit:.3f} differs from natural asset aspect {nat:.3f}; spotlight regions may misalign",
-                file=sys.stderr,
-            )
+            warn(f"{where}: figure aspect {explicit:.3f} differs from natural asset aspect {nat:.3f}; spotlight regions may misalign")
 
 
 def check_figures(workdir: Path, scripts: list[tuple[str, dict]]) -> list[str]:

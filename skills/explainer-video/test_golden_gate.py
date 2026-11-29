@@ -54,6 +54,14 @@ class GoldenGatePlanTests(unittest.TestCase):
                 kind, _, _, _ = golden_gate.plan([EV + rel])
                 self.assertEqual(kind, "full")
 
+    def test_progress_writer_and_event_module_cannot_move_pixels(self):
+        for rel in ("src/render-progress.mjs", "events.py"):
+            with self.subTest(rel):
+                kind, types, vids, _ = golden_gate.plan([EV + rel])
+                self.assertEqual((kind, types, vids), ("data", [], []))
+        kind, _, _, _ = golden_gate.plan([EV + "src/render-progress.mjs", EV + "src/render-worker.mjs"])
+        self.assertEqual(kind, "full")   # the worker itself still drives the renderer
+
     def test_data_only_catalog_docs_and_wiring_run_data_only(self):
         kind, types, vids, _ = golden_gate.plan([
             EV + "src/cli.ts",

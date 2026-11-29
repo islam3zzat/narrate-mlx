@@ -28,6 +28,7 @@ DATA_ONLY = {
     "src/docs.ts", "src/schema.ts", "src/cli.ts", "src/styles.ts", "src/ledger.ts",
     "src/style-files.ts", "src/lint-narration.ts", "src/words.ts", "src/types.ts",
     "src/gen-visuals.ts", "src/visual-lint.ts", "visual_host.py",
+    "src/render-progress.mjs",   # progress text and events on stderr only; it never sees a frame
     "src/CatalogScene.tsx", "src/CatalogRoot.tsx", "src/catalog-index.ts",
     "src/visuals/catalog.ts", "src/visuals/catalog-types.ts",
 }

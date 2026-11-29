@@ -11,6 +11,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+import events
+
 from env import (
     FPS,
     SKILL,
@@ -29,6 +31,7 @@ from env import (
     run_guarded,
     scene_starts as _scene_starts,
     tool_env,
+    warn,
 )
 from features import feature_errors
 from mermaid_host import check_mermaid
@@ -39,7 +42,7 @@ from validation import validate_all
 def read_data(workdir: Path, vid: str) -> dict:
     p = workdir / "public/data" / f"{vid}.json"
     if not p.exists():
-        die(f"no timing data for '{vid}'. Run: {cli_hint('audio', workdir, vid)}")
+        die(f"no timing data for '{vid}'. Run: {cli_hint('audio', workdir, vid)}", code="not_ready")
     return json.loads(p.read_text(encoding="utf-8"))
 
 
@@ -65,7 +68,7 @@ def remotion(sub: list[str], workdir: Path, vid: str, extra: list[str], entry: s
     try:
         r = run_guarded(cmd, timeout=timeout, env=env, cwd=SKILL, capture=quiet)
     except subprocess.TimeoutExpired:
-        die(f"remotion {action} timed out after {timeout:.0f}s (set $EXPLAINER_RENDER_TIMEOUT to override)")
+        die(f"remotion {action} timed out after {timeout:.0f}s (set $EXPLAINER_RENDER_TIMEOUT to override)", code="render_failed")
     if r.returncode != 0:
         raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, clip_err(r.stderr))
 
@@ -112,8 +115,8 @@ def sync_svgs(workdir: Path, vid: str, results: dict) -> None:
             continue
         if animated and cur_svg != res["svg"]:
             # reveal times were matched to the old diagram's parts
-            print(f"warning: {vid}/{sc['id']}: the diagram changed since `audio`; run it again so reveals match "
-                  f"the new parts", file=sys.stderr)
+            warn(f"{vid}/{sc['id']}: the diagram changed since `audio`; run it again so reveals match "
+                  f"the new parts")
         sc["visual"].pop("svg", None)
         sc["visual"].pop("layout", None)
         rendered: dict = {"svg": res["svg"]}
@@ -138,7 +141,7 @@ def sync_mode(workdir: Path, vid: str, script: dict) -> dict:
         # the rules differ per mode (layers3d needs 3d, continues is not allowed in 3d): validate before switching
         problems = validate_all([(vid, script)])
         if problems:
-            die("script errors:\n  " + "\n  ".join(problems))
+            die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
         data["mode"] = mode
         changed = True
     if data.get("theme") != want_theme:
@@ -273,7 +276,7 @@ def audio_tracks_for(workdir: Path, data: dict) -> list[tuple[Path, int]]:
         if not inside(pub, wav):
             die(f"audio path resolves outside {pub}: {audio_rel}")
         if not wav.is_file():
-            die(f"missing scene audio file: {wav}")
+            die(f"missing scene audio file: {wav}", code="not_ready")
         delay_ms = round((start_frame + int(sc.get("leadFrames", 0))) * 1000 / fps)
         tracks.append((wav, delay_ms))
     return tracks
@@ -311,7 +314,7 @@ def mux_chunks(
                         capture_output=True, text=True,
                     )
                     if r.returncode != 0:
-                        die(f"ffmpeg ts remux failed for {c.name}:\n{clip_err(r.stderr)}")
+                        die(f"ffmpeg ts remux failed for {c.name}:\n{clip_err(r.stderr)}", code="render_failed")
                     ts_chunks.append(ts)
         except BaseException:
             for ts in temp_ts:
@@ -361,7 +364,7 @@ def mux_chunks(
     try:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            die(f"ffmpeg mux failed for {out.name}:\n{clip_err(r.stderr)}")
+            die(f"ffmpeg mux failed for {out.name}:\n{clip_err(r.stderr)}", code="render_failed")
         os.replace(tmp_out, out)
     except BaseException:
         tmp_out.unlink(missing_ok=True)
@@ -384,7 +387,7 @@ def render_videos_worker(
     ensure_deps(tenv)
     node = shutil.which("node", path=tenv.get("PATH"))
     if not node:
-        die("node not found")
+        die("node not found", code="tool_missing")
     exe = browser_exe()
     announce_browser_download_if_missing(exe)
     cfg = {
@@ -399,28 +402,29 @@ def render_videos_worker(
             [node, str(SKILL / "src/render-worker.mjs")],
             stdin=json.dumps(cfg),
             timeout=wait,
-            env={**tenv, "HF_HUB_OFFLINE": "1"},
+            env={**tenv, "HF_HUB_OFFLINE": "1", **events.child_env()},
             cwd=SKILL,
             capture=quiet,
+            kill_grace=8.0,
         )
     except subprocess.TimeoutExpired:
-        die(f"render-worker timed out after {wait:.0f}s (set $EXPLAINER_RENDER_TIMEOUT to override)")
+        die(f"render-worker timed out after {wait:.0f}s (set $EXPLAINER_RENDER_TIMEOUT to override)", code="render_failed")
     if r.returncode != 0:
         err = clip_err(r.stderr or r.stdout) if quiet else f"exit {r.returncode}"
-        die(f"render-worker failed:\n{err}")
+        die(f"render-worker failed:\n{err}", code="render_failed")
 
 
 def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
     scripts = load_scripts(workdir, ids)
     ferrs = [e for vid, sc in scripts for e in feature_errors(vid, sc)]
     if ferrs:
-        die("script errors:\n  " + "\n  ".join(ferrs))
+        die("script errors:\n  " + "\n  ".join(ferrs), code="script_invalid")
     problems, diagrams = check_mermaid(workdir, scripts, quiet=True)
     if problems:
-        die("script errors:\n  " + "\n  ".join(problems))
+        die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
     fig_errs, figures = stage_figures(workdir, scripts)
     if fig_errs:
-        die("script errors:\n  " + "\n  ".join(fig_errs))
+        die("script errors:\n  " + "\n  ".join(fig_errs), code="script_invalid")
 
     scale, preset = resolve_encode_opts(draft)
     if draft:
@@ -482,7 +486,9 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
         render_videos_worker(workdir, worker_videos, quiet=False)
         for vid, out, chunk_paths, tracks, total_frames, fps in jobs:
             print(f"[mux] {vid} -> {out}", flush=True)
+            events.stage("mux", vid)
             mux_chunks(chunk_paths, tracks, total_frames, fps, out)
+            events.artifact("mp4", out, workdir)
             print(f"[render] {vid} -> {out}", flush=True)
         print("[done] videos are in", out_dir)
     finally:
@@ -495,13 +501,13 @@ def prepare_still(workdir: Path, vid: str) -> dict:
     scripts = load_scripts(workdir, [vid])
     ferrs = [e for v_, sc in scripts for e in feature_errors(v_, sc)]
     if ferrs:
-        die("script errors:\n  " + "\n  ".join(ferrs))
+        die("script errors:\n  " + "\n  ".join(ferrs), code="script_invalid")
     problems, diagrams = check_mermaid(workdir, scripts, quiet=True)
     if problems:
-        die("script errors:\n  " + "\n  ".join(problems))
+        die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
     fig_errs, figures = stage_figures(workdir, scripts)
     if fig_errs:
-        die("script errors:\n  " + "\n  ".join(fig_errs))
+        die("script errors:\n  " + "\n  ".join(fig_errs), code="script_invalid")
     sync_svgs(workdir, vid, diagrams)
     sync_figures(workdir, vid, figures)
     return sync_mode(workdir, vid, scripts[0][1])
@@ -525,7 +531,7 @@ def bundle_once(workdir: Path, quiet: bool = False):
         try:
             r = run_guarded(cmd, timeout=timeout, env=env, cwd=SKILL, capture=quiet)
         except subprocess.TimeoutExpired:
-            die(f"remotion bundle timed out after {timeout:.0f}s")
+            die(f"remotion bundle timed out after {timeout:.0f}s", code="render_failed")
         if r.returncode != 0:
             raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, clip_err(r.stderr))
         yield tmp
@@ -547,10 +553,13 @@ def cmd_still(workdir: Path, vid: str, scene: str | None, frame: int | None) -> 
         scenes = data["scenes"]
         target = next((s for s in scenes if s["id"] == scene), scenes[0]) if scene else scenes[0]
         if scene and target["id"] != scene:
-            die(f"no scene '{scene}'. Scenes: {[s['id'] for s in scenes]}")
+            die(f"no scene '{scene}'. Scenes: {[s['id'] for s in scenes]}", code="not_found")
         start = next(pos for s, pos in scene_starts(data) if s is target)
         frame = start + target["leadFrames"] + int(0.75 * target["durationSec"] * FPS)
-    print("[done]", still_frame(workdir, vid, data, frame))
+    events.stage("still", vid)
+    png = still_frame(workdir, vid, data, frame)
+    events.artifact("png", png, workdir)
+    print("[done]", png)
 
 
 def scene_starts(data: dict) -> list[tuple[dict, int]]:
@@ -572,7 +581,7 @@ def render_stills_worker(
     ensure_deps(tenv)
     node = shutil.which("node", path=tenv.get("PATH"))
     if not node:
-        die("node not found")
+        die("node not found", code="tool_missing")
     cfg = {
         "entryPoint": str(SKILL / "src/index.ts"),
         "publicDir": str(workdir / "public"),
@@ -590,12 +599,13 @@ def render_stills_worker(
             env={**tenv, "HF_HUB_OFFLINE": "1"},
             cwd=SKILL,
             capture=(quiet or keep_bundle),
+            kill_grace=8.0,
         )
     except subprocess.TimeoutExpired:
-        die(f"still-worker timed out after {wait:.0f}s (set $EXPLAINER_RENDER_TIMEOUT to override)")
+        die(f"still-worker timed out after {wait:.0f}s (set $EXPLAINER_RENDER_TIMEOUT to override)", code="render_failed")
     if r.returncode != 0:
         err = clip_err(r.stderr or r.stdout) if (quiet or keep_bundle) else f"exit {r.returncode}"
-        die(f"still-worker failed:\n{err}")
+        die(f"still-worker failed:\n{err}", code="render_failed")
     if keep_bundle:
         for line in reversed(r.stdout.splitlines()):
             s = line.strip()
@@ -608,6 +618,7 @@ def cmd_review(workdir: Path, vid: str) -> None:
     """One row per scene: stills just after its entrance, at the middle of its narration and near its end."""
     # Never run this alongside TTS: it uses the GPU/Chrome heavily (see AGENTS.md).
     data = prepare_still(workdir, vid)
+    events.stage("review", vid)
     frames = []
     for sc, s in scene_starts(data):
         frames += [s + sc["leadFrames"] + 25, s + sc["leadFrames"] + int(sc["durationSec"] * FPS / 2), s + sc["frames"] - 22]
@@ -627,6 +638,7 @@ def cmd_review(workdir: Path, vid: str) -> None:
     fc = "".join(f"[{i}]scale=640:-1[s{i}];" for i in range(n)) + "".join(f"[s{i}]" for i in range(n))
     fc += f"xstack=inputs={n}:layout=" + "|".join(f"{(i % 3) * 640}_{(i // 3) * 360}" for i in range(n))
     subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", fc, str(out)], check=True)
+    events.artifact("contact-sheet", out, workdir)
     print("[done]", out)
 
 
@@ -637,12 +649,37 @@ def cmd_verify(workdir: Path, vid: str, min_db: float = 30.0) -> None:
     # Never run this alongside TTS or a render (GPU/Chrome).
     video = workdir / "out" / f"{vid}.mp4"
     if not video.exists():
-        die(f"no video yet. Run: {cli_hint('render', workdir, vid)}")
+        die(f"no video yet. Run: {cli_hint('render', workdir, vid)}", code="not_ready")
     data = prepare_still(workdir, vid)
+    events.stage("verify", vid)
     bad = _verify_scenes(workdir, vid, data, video, min_db)
     if bad:
-        die(f"{vid}: the video differs from its stills in {', '.join(bad)}; compare out/stills/*-video.png with the stills")
+        _warn_if_draft_video(workdir, vid)
+        die(f"{vid}: the video differs from its stills in {', '.join(bad)}; compare out/stills/*-video.png with the stills", code="verify_failed")
     print(f"[ok] {vid}: every scene matches its still")
+
+
+def _png_size(path: Path) -> tuple[int, int] | None:
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return None
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def _warn_if_draft_video(workdir: Path, vid: str) -> None:
+    """A --draft video is 2/3 size, so it can never match a full-size still. Tell the event stream (stdout/stderr unchanged)."""
+    stills = workdir / "out/stills"
+    for grab in sorted(stills.glob(f"{vid}-*-video.png")):
+        still = grab.with_name(grab.name.removesuffix("-video.png") + ".png")
+        a, b = _png_size(grab), _png_size(still)
+        if a and b and a != b:
+            events.warning("verify_draft_video", f"{vid}: the video is {a[0]}x{a[1]} but its stills are {b[0]}x{b[1]}; it looks like a --draft render, "
+                           "which legitimately differs from the stills. Render without --draft, then verify again")
+            return
 
 
 def _verify_scenes(workdir: Path, vid: str, data: dict, video: Path, min_db: float, bundle: Path | None = None) -> list[str]:
@@ -659,6 +696,7 @@ def _verify_scenes(workdir: Path, vid: str, data: dict, video: Path, min_db: flo
             "frames": [{"frame": f, "output": str(workdir / "out/stills" / f"{vid}-{f}.png")} for _, f in targets],
         }], quiet=True)
     bad = []
+    ticker = events.Progress("verify", vid, len(targets))
     for sc, f in targets:
         grab = workdir / "out/stills" / f"{vid}-{f}-video.png"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vf", f"select=eq(n\\,{f})", "-vframes", "1", str(grab)], check=True)
@@ -669,4 +707,5 @@ def _verify_scenes(workdir: Path, vid: str, data: dict, video: Path, min_db: flo
         print(f"  {sc['id']:8} {sc['visual']['type']:9} frame {f:5}  {db:5.1f} dB")
         if db < min_db:
             bad.append(sc["id"])
+        ticker.advance()
     return bad

@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+import heavylock
 import mdparse
 from mdparse import Block
 
@@ -291,6 +292,8 @@ def main() -> None:
                         help=f"speaking speed ({SPEED_MIN}-{SPEED_MAX}, default 1.0)")
     parser.add_argument("--out", help="save WAV here instead of playing it")
     parser.add_argument("--timings", help="also write per-token times as JSON here: {\"words\": [{w, start, end}]} (ar: estimated, \"approx\": true)")
+    parser.add_argument("--no-wait", action="store_true",
+                        help="fail at once if another render/TTS holds the heavy lock (default: wait; also NARRATE_LOCK_NOWAIT=1)")
     parser.add_argument("--auto-close", action="store_true", help="close the read-along window automatically when playback finishes")
     args = parser.parse_args()
     if args.lang == "en" and args.voice and args.voice not in ENGLISH_VOICES:
@@ -325,11 +328,19 @@ def main() -> None:
     if not any(b.spoken_from is not None for b in blocks):
         parser.error("nothing to speak")
 
-    print(f"Generating speech ({model}, {voice})...", file=sys.stderr)
-    if args.lang == "ar":
-        audio, rate, display, words, styles, speech, timed = synthesize_ar(blocks, voice, args.speed, args.diacritize)
-    else:
-        audio, rate, display, words, styles, speech, timed = synthesize(blocks, voice, args.speed)
+    no_wait = args.no_wait or heavylock.nowait_from_env()
+    # Only synthesis holds the heavy lock (GPU); the read-along window below waits on the user and must not.
+    try:
+        with heavylock.heavy(f"speak {model}", wait=not no_wait):
+            print(f"Generating speech ({model}, {voice})...", file=sys.stderr)
+            if args.lang == "ar":
+                audio, rate, display, words, styles, speech, timed = synthesize_ar(blocks, voice, args.speed, args.diacritize)
+            else:
+                audio, rate, display, words, styles, speech, timed = synthesize(blocks, voice, args.speed)
+    except heavylock.LockBusy as e:
+        sys.exit(f"speak: {e}")
+    except heavylock.LockUnavailable as e:
+        sys.exit(f"speak: cannot use the heavy lock: {e}")
     if args.timings:
         meta = {"model": model, "voice": voice, "speed": args.speed}
         if args.lang == "ar":

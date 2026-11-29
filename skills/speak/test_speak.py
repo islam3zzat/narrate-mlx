@@ -16,10 +16,25 @@ import numpy as np
 
 import highlight
 import mdparse
+import heavylock
 import speak
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "silma"))
 import timing_ar  # noqa: E402
+
+
+_LOCK_TMP = tempfile.TemporaryDirectory()
+
+
+def setUpModule() -> None:
+    """Private lock dir, so tests neither wait on nor disturb a real render/TTS run."""
+    os.environ["NARRATE_LOCK_DIR"] = _LOCK_TMP.name
+    os.environ.pop("NARRATE_LOCK_HELD", None)
+    os.environ.pop("NARRATE_LOCK_NOWAIT", None)
+
+
+def tearDownModule() -> None:
+    _LOCK_TMP.cleanup()
 
 
 class MarkdownParseTests(unittest.TestCase):
@@ -209,6 +224,69 @@ class SpeakCliTests(unittest.TestCase):
         show_mock.assert_called_once()
         self.assertEqual(show_mock.call_args.kwargs["base_speed"], 1.25)
         self.assertTrue(show_mock.call_args.kwargs["auto_close"])
+
+
+class HeavyLockTests(unittest.TestCase):
+    """speak's copy of the heavy lock (full protocol tests live in skills/explainer-video/test_lock.py)."""
+
+    HOLDER = ("import sys, os; sys.path.insert(0, %r); import heavylock\n"
+              "with heavylock.heavy('holder'):\n    print('ready', flush=True); sys.stdin.read()\n")
+
+    def _hold(self) -> "subprocess.Popen":
+        import subprocess
+        p = subprocess.Popen([sys.executable, "-c", self.HOLDER % str(Path(speak.__file__).parent)],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.stdin.close(), p.wait(), p.stdout.close()))
+        self.assertEqual(p.stdout.readline().strip(), "ready")
+        return p
+
+    def test_no_wait_raises_while_another_process_holds_it(self) -> None:
+        h = self._hold()
+        with self.assertRaises(heavylock.LockBusy) as cm:
+            with heavylock.heavy("t", wait=False):
+                pass
+        self.assertIn(f"pid {h.pid} (holder)", str(cm.exception))
+
+    def test_main_no_wait_exits_before_synthesizing_and_releases_after(self) -> None:
+        self._hold()
+        with (
+            mock.patch.object(sys, "argv", ["speak.py", "--no-wait", "--out", "/nonexistent/x.wav", "Hello"]),
+            mock.patch.object(speak, "synthesize") as synth,
+        ):
+            with self.assertRaises(SystemExit) as cm:
+                speak.main()
+        self.assertIn("heavy lock is held by pid", str(cm.exception.code))
+        synth.assert_not_called()
+
+    def test_stale_or_foreign_token_does_not_bypass(self) -> None:
+        h = self._hold()
+        for token in (str(h.pid), str(os.getpid()), "junk"):
+            with mock.patch.dict(os.environ, {"NARRATE_LOCK_HELD": token}):
+                with self.assertRaises(heavylock.LockBusy):
+                    with heavylock.heavy("t", wait=False):
+                        pass
+
+    def test_main_unsafe_lock_dir_exits_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wide = Path(tmp) / "wide"
+            wide.mkdir()
+            wide.chmod(0o777)
+            with (
+                mock.patch.dict(os.environ, {"NARRATE_LOCK_DIR": str(wide)}),
+                mock.patch.object(sys, "argv", ["speak.py", "--out", str(Path(tmp) / "o.wav"), "Hello"]),
+                mock.patch.object(speak, "synthesize") as synth,
+            ):
+                with self.assertRaises(SystemExit) as cm:
+                    speak.main()
+            self.assertIn("cannot use the heavy lock", str(cm.exception.code))
+            synth.assert_not_called()
+
+    def test_released_after_block(self) -> None:
+        with heavylock.heavy("a", wait=False):
+            pass
+        with heavylock.heavy("b", wait=False):
+            self.assertEqual(os.environ["NARRATE_LOCK_HELD"], str(os.getpid()))
+        self.assertNotIn("NARRATE_LOCK_HELD", os.environ)
 
 
 class ArabicTimingTests(unittest.TestCase):

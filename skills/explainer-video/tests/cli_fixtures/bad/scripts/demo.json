@@ -1,0 +1,21 @@
+{
+ "title": "Bad",
+ "scenes": [
+  {
+   "id": "s01",
+   "narration": "Fine narration here.",
+   "visual": {
+    "type": "title",
+    "kicker": "K",
+    "headline": "H"
+   }
+  },
+  {
+   "id": "s02",
+   "narration": "Second.",
+   "visual": {
+    "type": "nonsense"
+   }
+  }
+ ]
+}

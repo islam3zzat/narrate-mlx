@@ -8,6 +8,7 @@ import { bundle } from '@remotion/bundler';
 import { openBrowser, renderStill, selectComposition } from '@remotion/renderer';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createBrowserTracker } from './browser-tracker.mjs';
 import { ensureCachedBundle, startBundleServer } from './bundle-cache.mjs';
 
 const cfg = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -38,22 +39,22 @@ if (!serveUrl) {
   }
 }
 
-let activeBrowser = null;
-let cleaned = false;
+const tracker = createBrowserTracker({ open: openBrowser });
+let cleanupPromise = null;
+
 async function cleanup(forceRemoveBundle = false) {
-  if (cleaned) return;
-  cleaned = true;
-  if (activeBrowser) {
-    try { await activeBrowser.close({ silent: true }); } catch {}
-    activeBrowser = null;
-  }
-  if (bundleServer) {
-    try { await bundleServer.close(); } catch {}
-    bundleServer = null;
-  }
-  if (ownEphemeralBundle && (forceRemoveBundle || !cfg.keepBundle)) {
-    fs.rmSync(ownEphemeralBundle, { recursive: true, force: true });
-  }
+  if (cleanupPromise) return cleanupPromise;
+  cleanupPromise = (async () => {
+    await tracker.closeAll();
+    if (bundleServer) {
+      try { await bundleServer.close(); } catch {}
+      bundleServer = null;
+    }
+    if (ownEphemeralBundle && (forceRemoveBundle || !cfg.keepBundle)) {
+      fs.rmSync(ownEphemeralBundle, { recursive: true, force: true });
+    }
+  })();
+  return cleanupPromise;
 }
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, async () => {
@@ -74,12 +75,11 @@ try {
   for (const [glKey, vids] of groups) {
     const chromiumOptions = glKey ? { gl: glKey } : {};
     const browserExecutable = cfg.browserExecutable || undefined;
-    const browser = await openBrowser('chrome', {
+    const browser = await tracker.launch('chrome', {
       browserExecutable,
       chromiumOptions,
       logLevel: 'error',
     });
-    activeBrowser = browser;
     try {
       for (const v of vids) {
         if (!v.frames || v.frames.length === 0) continue;
@@ -128,7 +128,7 @@ try {
         await Promise.all(Array.from({ length: conc }, worker));
       }
     } finally {
-      activeBrowser = null;
+      tracker.release(browser);
       await browser.close({ silent: true });
     }
   }

@@ -51,8 +51,8 @@ You can also browse every visual type and showcase variant interactively in the 
 git clone https://github.com/islam3zzat/narrate-mlx.git ~/projects/narrate-mlx
 cd ~/projects/narrate-mlx
 make setup      # install dependencies (a few minutes the first time)
-make install    # link the skills into ~/.claude/skills and ~/.agents/skills
-make doctor     # check that everything works
+make install    # link skills and register narrate-mcp in Claude Code & Claude Desktop
+make doctor     # check that everything works (tools, skills, MCP server probe)
 ```
 
 Then, in Claude Code from any directory:
@@ -124,9 +124,11 @@ Visual types: `title`, `bullets`, `compare`, `steps`, `flow`, `fanout`, `table`,
 
 Set `"mode": "3d"` in the script to draw every scene in 3D. Depth carries meaning rather than decoration: steps become a staircase, a graph stands on terraces by rank, a sequence runs into depth over time, and `layers3d` (3D only) stacks an architecture or protocol stack. A 2-minute 3D video renders in about 4 minutes.
 
-### Themes
+### Layout & Themes
 
-Set `"theme"` at the top of a script to switch visual themes (works in both 2D and 3D modes, including custom `svg` scenes):
+By default, 2D English scripts draw on a **hand-drawn whiteboard** (strokes, underlines, and check marks timed to the narration on textured paper). Set `"layout": "slides"` at the top of a script for the slide look (title bar, scene counter, boxed captions, and slide transitions) — scripts using 3D, Arabic, `chapter` cards, or `continues` on `graph`/`sequence`/`class` also fall back to slides automatically.
+
+Set `"theme"` at the top of a script to switch slide/diagram palettes (works in both 2D and 3D modes, including custom `svg` scenes):
 
 - **`cel-sky`** *(default)* — 2.5D cel-shaded sky theme: cel-painted sky gradient with diagonal sunlight shafts and subtle receding horizon grid, three-tone directional cel shading on 3D blocks, dark indigo ink outlines and shadows, skewed top bar badges, and a dark indigo caption bar. Used automatically when `"theme"` is omitted.
 - **`paper`** — the original flat neo-brutalist theme: dotted paper background, pure black 4px borders, hard offset shadows, and yellow/pink/green accents (`"theme": "paper"`).
@@ -143,10 +145,11 @@ You can drive the pipeline directly too. Each project lives in a *work directory
 E=skills/explainer-video/explainer.py
 python3 $E init  ~/videos/demo        # creates scripts/example.json to start from (--lang ar for Arabic)
 python3 $E check ~/videos/demo        # validate scripts, no audio
-python3 $E all   ~/videos/demo        # audio + render (or run audio / render separately)
+python3 $E all   ~/videos/demo        # audio + render (--draft scales 720p ultrafast at full 30 fps frame count)
 python3 $E still ~/videos/demo example --scene s03   # PNG of one scene, to check layout
 python3 $E studio ~/videos/demo example              # live preview in Remotion Studio
 python3 $E review ~/videos/demo example              # contact sheet: frames from every scene in one image
+python3 $E visual docs graph          # inspect fields, capabilities, and rules for a visual type
 ```
 
 Audio is cached per scene, so editing one line only regenerates that scene. Pronunciation fixes for acronyms (MCP, API, ...) apply to the voice only; add your own in `<workdir>/pronounce.json`.
@@ -188,29 +191,73 @@ python3 skills/explainer-video/explainer.py pronounce --list
 python3 skills/explainer-video/explainer.py pronounce PKCE --remove
 ```
 
+## MCP server
+
+The repo includes a local stdio [MCP](https://modelcontextprotocol.io) server ([`skills/narrate-mcp/`](skills/narrate-mcp/README.md)) for shell-less hosts (such as Claude Desktop) and for managed async jobs under `~/narrate-projects`. In shell-capable sessions, CLI skills remain the primary path for live `/speak` playback and the highlight window, Arabic `/speak`, arbitrary `--workdir` projects, `figure` assets, Remotion `studio`, `add-style`, and `add-visual` (see [ADR-0001](docs/adr/0001-skills-and-mcp-boundary.md) for the full boundary).
+
+`make setup && make install && make doctor` sets it up automatically:
+
+- **Claude Code:** registers `narrate` at user scope (`claude mcp add --scope user`).
+- **Claude Desktop:** updates `~/Library/Application Support/Claude/claude_desktop_config.json` atomically (creating a timestamped `.bak.*` backup when editing an existing file).
+
+Choose or skip MCP targets during `make install`:
+
+```bash
+MCP=code make install             # register Claude Code only and print the Claude Desktop JSON snippet
+MCP=desktop make install          # update Claude Desktop config only (with backup)
+MCP=none make install             # skip MCP registration (skills only); NARRATE_FEATURES=-mcp also skips it
+FORCE=1 make install              # replace an existing `narrate` entry pointing to another checkout
+```
+
+For other MCP clients (or manual setup), use absolute paths (Claude Desktop launches servers with a minimal `PATH`):
+
+```sh
+claude mcp add --scope user narrate -- /ABS/PATH/TO/uv run --no-sync --project /ABS/PATH/TO/narrate-mlx/skills/narrate-mcp python /ABS/PATH/TO/narrate-mlx/skills/narrate-mcp/server.py
+```
+
+```json
+{
+  "mcpServers": {
+    "narrate": {
+      "command": "/ABS/PATH/TO/uv",
+      "args": [
+        "run", "--no-sync",
+        "--project", "/ABS/PATH/TO/narrate-mlx/skills/narrate-mcp",
+        "python", "/ABS/PATH/TO/narrate-mlx/skills/narrate-mcp/server.py"
+      ]
+    }
+  }
+}
+```
+
+See [`skills/narrate-mcp/README.md`](skills/narrate-mcp/README.md) for the available tools, resources, prompts, `NARRATE_MCP_PROJECTS` (default `~/narrate-projects`), environment variables, and job limits.
+
 ## Make targets
 
 | Command | What it does |
 |---|---|
-| `make setup` | Installs dependencies: `uv sync` for `speak`, `npm ci` for `explainer-video`. Retries with system TLS certificates if `uv` fails behind a proxy. |
-| `make install` | Symlinks each folder in `skills/` into `~/.claude/skills` and `~/.agents/skills`. Safe to re-run. |
-| `make uninstall` | Removes those symlinks (only links that point into this repo, from every known agent skills folder). |
-| `make doctor` | Checks tools, the Python and Node environments, the checkout path length, and that every skill link works. Exits non-zero on problems. |
+| `make setup` | Installs dependencies: `uv sync` for `speak` and `narrate-mcp`, `npm ci` for `explainer-video`. Retries with system TLS certificates if `uv` fails behind a proxy. |
+| `make install` | Symlinks each skill into `~/.claude/skills` and `~/.agents/skills`, and registers `narrate-mcp` in Claude Code and Claude Desktop (with backup). Safe to re-run. |
+| `make uninstall` | Removes skill symlinks and `narrate` MCP registrations pointing into this repo (leaves entries for other checkouts untouched). |
+| `make doctor` | Checks tools, Python/Node environments, checkout path length, skill links, live `narrate-mcp` stdio probe, and MCP registrations. Exits non-zero on problems. |
 | `make catalog` | Opens the interactive Remotion Studio **Visual Catalog** across every visual type (no `<workdir>` or audio needed). |
+| `make docs` | Regenerates visual registries, the compact `SKILL.md` visual index, JSON schemas, and zero-shell `<20 KB` MCP prompts. |
 | `make pages` | Builds the static Remotion Studio Visual Catalog into `out/pages` (deployed to [GitHub Pages](https://islam3zzat.github.io/narrate-mlx/)). |
 
 Options:
 
 ```bash
 SKILL_DIRS="$HOME/.codex/skills" make install   # link into other agents' skill folders
-FORCE=1 make install                            # replace links that point somewhere else
+MCP=code make install                           # register Claude Code only (prints Claude Desktop snippet)
+MCP=none make install                           # skip MCP registration (or NARRATE_FEATURES=-mcp)
+FORCE=1 make install                            # replace links/MCP entries that point somewhere else
 SMOKE=1 make doctor                             # also generate a short test speech
-NARRATE_FEATURES="arabic,3d" make setup         # feature flags (off by default except transcripts; see below)
+NARRATE_FEATURES="arabic,3d" make setup         # feature flags (default on: transcripts, mcp; see below)
 ```
 
 ### Feature flags
 
-`NARRATE_FEATURES` is a comma-separated list; everything not listed is off, except the flags marked default-on below, which a `-name` entry switches off (`--features=-transcripts`; write the `=`, because a bare `-transcripts` looks like an option to the parser). For a single task, pass `--features svg,3d` to any `explainer.py` command or to the skill (`/explainer-video <topic> --features svg`). `explainer.py features` lists the flags and which are on.
+`NARRATE_FEATURES` is a comma-separated list; everything not listed is off, except the flags marked default-on below, which a `-name` entry switches off (`--features=-transcripts` or `NARRATE_FEATURES=-mcp`; write the `=`, because a bare `-transcripts` looks like an option to the parser). For a single task, pass `--features svg,3d` to any `explainer.py` command or to the skill (`/explainer-video <topic> --features svg`). `explainer.py features` lists the flags and which are on.
 
 | Flag | Off means |
 |---|---|
@@ -218,21 +265,28 @@ NARRATE_FEATURES="arabic,3d" make setup         # feature flags (off by default 
 | `3d` | `explainer.py check/render/all` reject scripts with `"mode": "3d"`. |
 | `svg` | `explainer.py check/render/all` reject scripts with an `svg` visual (a drawing written as strict SVG, revealed part by part; 2D only). |
 | `transcripts` (default on) | `explainer.py transcript` refuses to run. On means: `explainer.py transcript meeting.vtt [--out FILE] [--force]` turns a WebVTT, SRT, Zoom or plain-text transcript (5 MB, UTF-8) into `[HH:MM:SS] Speaker: text` lines for a fact ledger's source. |
+| `mcp` (default on) | `make install` skips MCP client registration and `make doctor` skips Claude Code/Desktop registration checks (the `narrate-mcp` env probe still runs). |
 
 ### Styles
 
-A style is an audience/purpose profile: `explainer` (default, what a script without `style` is), `exec-overview`, `incident-review`, `status-update`, `architecture-walkthrough`, `quick-brief`. Pass `--style NAME` to the skill, or describe the audience in words and the agent picks one. `explainer.py styles` lists them; `explainer.py init <workdir> --style NAME` starts from a skeleton that passes `check`. The script's top-level `"style"` is the single source of truth. A style sets the default speaking speed (`--speed` wins), warns when scene count, length or words per scene leave its bounds, and `incident-review` turns on the blame-phrase lint. Styles for transcripts and incidents use a fact ledger (`<workdir>/ledger.json`): scenes list the fact ids they cover (`"facts": ["e01"]`), and `check` fails when a required fact is in no scene (`--strict`: when any fact is). `explainer.py report <workdir>` writes `<workdir>/report.md` from the ledger (counts, timeline, actions, decisions, contradictions, deferred facts, every fact with its quote; source text is escaped), the lossless record the incident style's closing scene points to. Each style has `styles/<name>.json` (checked by `src/styles.ts`) and a playbook `styles/<name>.md` the agent reads.
+A style is an audience/purpose profile: `explainer` (default, what a script without `style` is), `exec-overview`, `incident-review`, `status-update`, `architecture-walkthrough`, `quick-brief`, or `podcast` (two speakers). Pass `--style NAME` to the skill, or describe the audience in words and the agent picks one. `explainer.py styles` lists them; `explainer.py init <workdir> --style NAME` starts from a skeleton that passes `check`. The script's top-level `"style"` is the single source of truth. A style sets the default speaking speed (`--speed` wins), warns when scene count, length or words per scene leave its bounds, and `incident-review` turns on the blame-phrase lint. Styles for transcripts and incidents use a fact ledger (`<workdir>/ledger.json`): scenes list the fact ids they cover (`"facts": ["e01"]`), and `check` fails when a required fact is in no scene (`--strict`: when any fact is). `explainer.py report <workdir>` writes `<workdir>/report.md` from the ledger (counts, timeline, actions, decisions, contradictions, deferred facts, every fact with its quote; source text is escaped), the lossless record the incident style's closing scene points to. Each style has `styles/<name>.json` (checked by `src/styles.ts`) and a playbook `styles/<name>.md` the agent reads.
 
 ## Layout
 
 ```
 skills/
-  speak/            TTS skill: speak.py, mdparse.py, highlight.py, pyproject.toml, uv.lock
-    silma/          Arabic backend in its own uv project (its torch/onnx pins conflict with MLX)
-  explainer-video/  Video skill: explainer.py, Remotion app in src/, templates/, styles/ (audience profiles + playbooks)
-scripts/            setup, install, uninstall, doctor, build-pages, golden_gate, run_pytests, lib.sh, hooks/
+  speak/              TTS skill: speak.py, mdparse.py, highlight.py, pyproject.toml, uv.lock
+    silma/            Arabic backend in its own uv project (its torch/onnx pins conflict with MLX)
+  explainer-video/    Video skill: explainer.py, Remotion app in src/, templates/, styles/,
+                      references/ (presentation.md, authoring.md, pronunciation-rules.md)
+  fix-pronunciation/  Pronunciation override skill
+  add-style/          Custom audience style authoring skill
+  add-visual/         Custom visual type authoring skill
+  narrate-mcp/        Local stdio MCP server (server.py, tool/job/project handlers, prompts/)
+docs/adr/             Architecture Decision Records (0001-skills-and-mcp-boundary.md)
+scripts/              setup, install, uninstall, doctor, mcp_config.py, build-pages, golden_gate, run_pytests, lib.sh, hooks/
 Makefile
-CLAUDE.md           Architecture, invariants and conventions
+CLAUDE.md             Architecture, invariants and conventions
 ```
 
 `skills/speak` runs on its own with just `uv`. `skills/explainer-video` needs the sibling `skills/speak` (or `$EXPLAINER_TTS_DIR`), so copy `skills/` as a whole.

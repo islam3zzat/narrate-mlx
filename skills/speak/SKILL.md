@@ -9,6 +9,8 @@ allowed-tools: Bash(command -v uv), Bash(uv sync:*), Bash(uv run:*)
 
 Reads text aloud. The whole project (code, `pyproject.toml`, `uv.lock`) lives in this skill's own directory, so it works from anywhere and can be copied to another Mac.
 
+**Tool routing:** Use the local `speak.py` CLI below whenever you have a shell — it provides live speaker playback, the PyObjC read-along highlight window, Arabic (SILMA), and local file input. The `narrate` MCP `speak` tool (`job_start(kind="speak")`) is headless English WAV-file synthesis only (8,000-character limit, no playback or window); use it only when you have no shell or explicitly want a cached WAV file.
+
 Arguments: `$ARGUMENTS`
 
 `<skill-dir>` below means this skill's base directory: the directory that contains this SKILL.md. Substitute its absolute path in every command.

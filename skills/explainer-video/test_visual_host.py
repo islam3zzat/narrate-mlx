@@ -193,6 +193,64 @@ class VisualHostTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, "scaffold templates do not type-check:\n" + r.stdout + r.stderr)
 
+    def test_concurrent_sync_local_visuals_does_not_race(self):
+        with tempfile.TemporaryDirectory(prefix="sync-race-") as td:
+            root = Path(td)
+            user_dir = root / "user-visuals"
+            stage_dir = root / "stage-local"
+            with (
+                mock.patch.dict(os.environ, {"EXPLAINER_USER_VISUALS_DIR": str(user_dir)}),
+                mock.patch.object(visual_host, "LOCAL_STAGE", stage_dir),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                visual_host.cmd_visual_init("demo-race", "basic", "local")
+
+            worker = "\n".join([
+                "import sys",
+                "from pathlib import Path",
+                f"sys.path.insert(0, {str(HERE)!r})",
+                "import visual_host",
+                f"visual_host.LOCAL_STAGE = Path({str(stage_dir)!r})",
+                "for _ in range(15):",
+                "    visual_host.sync_local_visuals()",
+            ])
+            env = {**os.environ, "EXPLAINER_USER_VISUALS_DIR": str(user_dir)}
+            for _ in range(3):
+                # Touch one file between waves so _write_if_changed actually rewrites targets concurrently.
+                (stage_dir / "demo-race/semantics.ts").write_text("// stale\n", encoding="utf-8")
+                procs = [subprocess.Popen([sys.executable, "-c", worker], env=env, stderr=subprocess.PIPE, text=True) for _ in range(6)]
+                for p in procs:
+                    _, err = p.communicate(timeout=30)
+                    self.assertEqual(p.returncode, 0, err)
+            self.assertTrue((stage_dir / "demo-race/semantics.ts").is_file())
+            self.assertTrue((stage_dir / "registry.ts").is_file())
+
+    def test_cmd_visual_docs_formats_and_rejects_flag_like_type(self):
+        sample = json.dumps({
+            "types": [{
+                "type": "my-vis",
+                "fields": "`heading`, `items[]`",
+                "use": "demo",
+                "rules": ["keep short"],
+                "capabilities": {"modes": ["2d"], "continues": False, "boardContinues": True, "focus": "2d", "rtl": "yes"},
+            }]
+        })
+        buf = io.StringIO()
+        with (
+            mock.patch.object(visual_host, "sync_local_visuals", return_value=[]),
+            mock.patch.object(visual_host, "run_cli", return_value=sample) as run_cli,
+            contextlib.redirect_stdout(buf),
+        ):
+            visual_host.cmd_visual_docs("my-vis", as_json=False)
+        run_cli.assert_called_once_with(["visual-docs", "my-vis"])
+        out = buf.getvalue()
+        self.assertIn("## my-vis", out)
+        self.assertIn("continues=whiteboard only, focus=2D only, rtl=mirrored", out)
+        self.assertIn("- keep short", out)
+
+        with self.assertRaises(SystemExit):
+            visual_host.cmd_visual_docs("-bad")
+
 
 if __name__ == "__main__":
     unittest.main()

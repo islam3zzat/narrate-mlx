@@ -8,6 +8,7 @@
 //                                            and every script of the workdir; the ledger's own messages come back under the key "$ledger".
 //   tsx src/cli.ts docs [--write|--check] -> the visual-types block of SKILL.md (stdout); --write splices it into SKILL.md,
 //                                            --check exits 1 when SKILL.md is stale
+//   tsx src/cli.ts visual-docs [type]     -> {"types": [{type, fields, use, rules, capabilities}]} from the visual types' meta (one type, or all)
 //   tsx src/cli.ts describe [--no-validate]             -> stdin: [{"visual": <visual>, "prev": <visual>|null}, ...]
 //                                            stdout: [{"slots": [...], "carried": [...]}, ...] (see src/semantics)
 import fs from 'node:fs';
@@ -21,7 +22,7 @@ import {CATALOG} from './visuals/catalog';
 import type {CatalogVariant} from './visuals/catalog-types';
 import constants from './constants.json';
 import {lintVisualDir} from './visual-lint';
-import {splice, visualsSection} from './docs';
+import {renderFixPronunciationPrompt, renderMakeExplainerPrompt, splice, visualDocs, visualsSection} from './docs';
 import {lintNarration} from './lint-narration';
 import {MermaidLayout} from './visuals/mermaid/schema';
 import {checkMermaidAnimation, type MermaidCheckResult, type MermaidCheckScene} from './visuals/mermaid/focus';
@@ -71,6 +72,20 @@ const ledgerMessages = (ctx: LedgerContext): {errors: string[]; warnings: string
     ledger = r.data;
   }
   return ledgerIssues(scripts, ledger, defs.get(name) ?? loadStyle(name, ctx.workdir), ctx.source ?? null, {strict: ctx.strict});
+};
+
+const readIfExists = (p: string): string | null => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null);
+
+const mcpPromptOutputs = (): [string, string][] => {
+  const skillsRoot = path.resolve(__dirname, '..', '..');
+  const refsDir = path.join(skillsRoot, 'explainer-video/references');
+  const authMd = fs.readFileSync(path.join(refsDir, 'authoring.md'), 'utf8');
+  const presMd = fs.readFileSync(path.join(refsDir, 'presentation.md'), 'utf8');
+  const pronMd = fs.readFileSync(path.join(refsDir, 'pronunciation-rules.md'), 'utf8');
+  return [
+    [path.join(skillsRoot, 'narrate-mcp/prompts/make-explainer-video.md'), renderMakeExplainerPrompt(authMd, presMd)],
+    [path.join(skillsRoot, 'narrate-mcp/prompts/fix-pronunciation.md'), renderFixPronunciationPrompt(pronMd)],
+  ];
 };
 
 if (cmd === 'schema') {
@@ -291,31 +306,58 @@ if (cmd === 'schema') {
 } else if (cmd === 'docs') {
   const skillMd = path.join(__dirname, '..', 'SKILL.md');
   const cur = fs.readFileSync(skillMd, 'utf8'), next = splice(cur);
+  const prompts = mcpPromptOutputs();
   if (flags.includes('--write')) {
-    if (next !== cur) fs.writeFileSync(skillMd, next);
-    console.log(next === cur ? 'SKILL.md is up to date' : 'SKILL.md updated');
-  } else if (flags.includes('--check')) {
+    let updated = 0;
     if (next !== cur) {
-      console.error('SKILL.md visual-types section is stale: run `make docs`');
+      fs.writeFileSync(skillMd, next);
+      updated++;
+    }
+    for (const [dest, body] of prompts) {
+      if (readIfExists(dest) !== body) {
+        fs.mkdirSync(path.dirname(dest), {recursive: true});
+        fs.writeFileSync(dest, body, 'utf8');
+        updated++;
+      }
+    }
+    console.log(updated === 0 ? 'SKILL.md and MCP prompts are up to date' : `updated SKILL.md / MCP prompts (${updated} file(s))`);
+  } else if (flags.includes('--check')) {
+    const stale = [
+      ...(next !== cur ? ['SKILL.md visual-types section'] : []),
+      ...prompts.filter(([dest, body]) => readIfExists(dest) !== body).map(([dest]) => path.relative(path.join(__dirname, '..', '..'), dest)),
+    ];
+    if (stale.length) {
+      console.error(`${stale.join(', ')} is stale: run \`make docs\``);
       process.exit(1);
     }
   } else console.log(visualsSection());
+} else if (cmd === 'visual-docs') {
+  // visual-docs [type] -> {"types": [{type, fields, use, rules, capabilities}]}; an unknown type exits 1
+  const wanted = flags[0];
+  const types = visualDocs(wanted);
+  if (wanted !== undefined && types.length === 0) {
+    console.error(`unknown visual type '${wanted.slice(0, 40)}'`);
+    process.exit(1);
+  }
+  console.log(JSON.stringify({types}));
 } else if (cmd === 'check-generated') {
   const skillMd = path.join(__dirname, '..', 'SKILL.md');
   const curMd = fs.readFileSync(skillMd, 'utf8');
   const staleVisuals = checkVisualFiles(path.join(__dirname, 'visuals'));
+  const skillsRoot = path.resolve(__dirname, '..', '..');
   const checks: [string, boolean][] = [
     ...staleVisuals.map((f): [string, boolean] => [f, false]),
     ['SKILL.md visual-types section', splice(curMd) === curMd],
+    ...mcpPromptOutputs().map(([dest, body]): [string, boolean] => [path.relative(skillsRoot, dest), readIfExists(dest) === body]),
     [
       'schema/script.schema.json',
       `${JSON.stringify(z.toJSONSchema(BuiltinScriptSchema, {io: 'input'}), null, 2)}\n` ===
-        fs.readFileSync(path.join(__dirname, '..', 'schema/script.schema.json'), 'utf8'),
+        readIfExists(path.join(__dirname, '..', 'schema/script.schema.json')),
     ],
     [
       'schema/style.schema.json',
       `${JSON.stringify(z.toJSONSchema(BuiltinStyleSchema, {io: 'input'}), null, 2)}\n` ===
-        fs.readFileSync(path.join(__dirname, '..', 'schema/style.schema.json'), 'utf8'),
+        readIfExists(path.join(__dirname, '..', 'schema/style.schema.json')),
     ],
   ];
   const stale = checks.filter(([, ok]) => !ok).map(([name]) => name);
@@ -376,6 +418,6 @@ if (cmd === 'schema') {
     console.log(JSON.stringify(computeFrameSchedule(video)));
   });
 } else {
-  console.error('usage: cli.ts schema | validate | validate-mermaid | describe | schedule | gen-visuals | lint-visual | catalog-props | docs | check-generated');
+  console.error('usage: cli.ts schema | validate | validate-mermaid | describe | schedule | gen-visuals | lint-visual | catalog-props | docs | visual-docs | check-generated');
   process.exit(2);
 }

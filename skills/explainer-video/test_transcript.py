@@ -204,16 +204,18 @@ class FeatureMechanismTests(unittest.TestCase):
         os.environ["NARRATE_FEATURES"] = value
         return explainer.feature_on(name)
 
-    def test_only_transcripts_is_default_on(self):
-        self.assertEqual(explainer.DEFAULT_ON_FEATURES, {"transcripts"})
+    def test_default_on_features(self):
+        self.assertEqual(explainer.DEFAULT_ON_FEATURES, {"transcripts", "mcp"})
         self.assertTrue(set(explainer.DEFAULT_ON_FEATURES) <= set(explainer.FEATURES))
         for name in explainer.FEATURES:
-            self.assertEqual(self.on("", name), name == "transcripts", name)
+            self.assertEqual(self.on("", name), name in {"transcripts", "mcp"}, name)
 
     def test_minus_switches_off_and_plus_adds(self):
         self.assertFalse(self.on("-transcripts", "transcripts"))
+        self.assertFalse(self.on("-mcp", "mcp"))
         self.assertTrue(self.on("svg 3d", "svg"))
         self.assertTrue(self.on("svg 3d", "transcripts"))
+        self.assertTrue(self.on("svg 3d", "mcp"))
         self.assertFalse(self.on("svg,-svg", "svg"))
         self.assertTrue(self.on("-svg,svg", "svg"))
         self.assertFalse(self.on("-3d", "3d"))   # switching an off-by-default flag off is harmless
@@ -226,14 +228,19 @@ class FeatureMechanismTests(unittest.TestCase):
     def test_features_json_marks_defaults(self):
         code, out, _ = run("features", "--json")
         data = json.loads(out)
-        self.assertTrue(data["transcripts"]["default"] and data["transcripts"]["enabled"])
-        self.assertFalse(any(v["default"] or v["enabled"] for k, v in data.items() if k != "transcripts"))
-        code, out, _ = run("features", "--json", features="-transcripts")
-        self.assertFalse(json.loads(out)["transcripts"]["enabled"])
+        for name in ("transcripts", "mcp"):
+            self.assertTrue(data[name]["default"] and data[name]["enabled"], name)
+        self.assertFalse(any(v["default"] or v["enabled"] for k, v in data.items() if k not in ("transcripts", "mcp")))
+        code, out, _ = run("features", "--json", features="-transcripts,-mcp")
+        data_off = json.loads(out)
+        self.assertFalse(data_off["transcripts"]["enabled"])
+        self.assertFalse(data_off["mcp"]["enabled"])
 
     def test_features_enabled_exit_code(self):
         self.assertEqual(run("features", "--enabled", "transcripts")[0], 0)
         self.assertEqual(run("features", "--enabled", "transcripts", features="-transcripts")[0], 1)
+        self.assertEqual(run("features", "--enabled", "mcp")[0], 0)
+        self.assertEqual(run("features", "--enabled", "mcp", features="-mcp")[0], 1)
         self.assertEqual(run("features", "--enabled", "arabic", features="arabic,-arabic")[0], 1)
         self.assertEqual(run("features", "--enabled", "arabic", features="-arabic,arabic")[0], 0)
         self.assertNotEqual(run("features", "--enabled", "nope")[0], 0)

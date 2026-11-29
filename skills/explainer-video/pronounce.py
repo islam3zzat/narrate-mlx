@@ -1,6 +1,8 @@
 """Pronunciation dictionary, pluralization, and acronym warnings for English TTS. Stdlib only."""
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -8,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from env import atomic_write_text, cli_hint, die, env_timeout, find_speak, find_uv, load_scripts, run_guarded, sync_uv_env
+from env import atomic_write_text, cli_hint, die, env_timeout, find_speak, find_uv, load_scripts, run_guarded, sync_uv_env, warn
 from features import lang_of
 
 # Spoken forms, applied to the TTS text only (the transcript and captions stay as written).
@@ -104,7 +106,13 @@ def cmd_pronounce(a) -> None:
         print(f"wrote {synth_out}")
         return
     target = (a.workdir.expanduser().resolve() / "pronounce.json") if a.project else global_pronounce_file()
+    as_json = getattr(a, "json", False)
     if a.list:
+        if as_json:
+            proj = target if a.project else None
+            print(json.dumps({"global": {"path": str(global_pronounce_file()), "entries": read_map(global_pronounce_file())},
+                              "project": None if proj is None else {"path": str(proj), "entries": read_map(proj)}}, ensure_ascii=True))
+            return
         for name, p in (("learned (global)", global_pronounce_file()), ("project", target if a.project else None)):
             if p is not None and p.exists():
                 print(f"# {name}: {p}")
@@ -113,26 +121,46 @@ def cmd_pronounce(a) -> None:
         return
     if not a.word:
         die("usage: explainer.py pronounce <word> \"<spoken form>\" [--project --workdir DIR]   |   --remove <word>   |   --list   |   --synth-out FILE.wav \"<text>\"")
-    data = read_map(target)
-    if a.remove:
-        if data.pop(a.word, None) is None:
-            die(f"'{a.word}' is not in {target}")
-        print(f"removed {a.word} from {target}")
-    else:
-        if not a.spoken:
-            die("give the spoken form, e.g.  explainer.py pronounce PKCE pixie")
-        data[a.word] = a.spoken
-        print(f"saved: {a.word} -> {a.spoken}  ({target})")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(target, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    with _locked(target):    # read-modify-write of one map: two writers must not lose each other's entry
+        data = read_map(target)
+        previous = data.get(a.word)
+        if a.remove:
+            if data.pop(a.word, None) is None:
+                die(f"'{a.word}' is not in {target}")
+            if not as_json:
+                print(f"removed {a.word} from {target}")
+        else:
+            if not a.spoken:
+                die("give the spoken form, e.g.  explainer.py pronounce PKCE pixie")
+            data[a.word] = a.spoken
+            if not as_json:
+                print(f"saved: {a.word} -> {a.spoken}  ({target})")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(target, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
     if a.preview and not a.remove:
         text = f"{a.spoken}. The {a.spoken} is ready. Two {plural_spoken(a.spoken)}."
         _speak_kokoro(text)
-    if a.workdir and not a.project:
-        hits = [f"{vid}/{sc['id']}" for vid, sc_ in load_scripts(a.workdir.expanduser().resolve(), [])
+    hits: list[str] = []
+    wd = a.workdir.expanduser().resolve() if a.workdir else None
+    if wd is not None and (any((wd / "scripts").glob("*.json")) if as_json else not a.project):   # the human line stays global-only, as before
+        hits = [f"{vid}/{sc['id']}" for vid, sc_ in load_scripts(wd, [])
                 for sc in sc_["scenes"] if re.search(r"\b" + re.escape(a.word) + r"\b", sc["narration"])]
-        if hits:
-            print(f"affects {len(hits)} scene(s): {', '.join(hits)}\nre-run: {cli_hint('audio', a.workdir)}  (only those scenes are redone)")
+    if as_json:
+        print(json.dumps({"target": str(target), "previous": previous, "affects": hits}, ensure_ascii=True))
+    elif hits and not a.project:
+        print(f"affects {len(hits)} scene(s): {', '.join(hits)}\nre-run: {cli_hint('audio', a.workdir)}  (only those scenes are redone)")
+
+
+@contextlib.contextmanager
+def _locked(target: Path):
+    """An exclusive flock on a sibling `<name>.lock` for the duration of a read-modify-write of `target`."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(target) + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)    # closing releases the flock
 
 
 def warn_unspoken_acronyms(workdir: Path, scripts: list[tuple[str, dict]]) -> None:   # English scripts only
@@ -149,5 +177,5 @@ def warn_unspoken_acronyms(workdir: Path, scripts: list[tuple[str, dict]]) -> No
                 if w not in table:
                     seen.setdefault(w, f"{vid}/{sc['id']}")
     for w, where in sorted(seen.items()):
-        print(f"warning: '{w}' (first in {where}) has no pronunciation entry; it may be spelled letter by letter. "
-              f'If it is said as a word, fix it for good with: explainer.py pronounce {w} "spoken form"', file=sys.stderr)
+        warn(f"'{w}' (first in {where}) has no pronunciation entry; it may be spelled letter by letter. "
+              f'If it is said as a word, fix it for good with: explainer.py pronounce {w} "spoken form"')

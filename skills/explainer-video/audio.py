@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import events
 import timing
 from env import (
     ALIGN_LANGUAGE,
@@ -29,10 +30,12 @@ from env import (
     env_timeout,
     find_speak,
     find_uv,
+    inside,
     load_scripts,
     run_guarded,
     scene_starts,
     sync_uv_env,
+    warn,
 )
 from features import lang_of
 from mermaid_host import check_mermaid
@@ -85,7 +88,7 @@ def measure_loudness(wav: Path) -> tuple[float, float] | None:
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(wav), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True)
     if r.returncode != 0:
-        die(f"loudness measurement failed for {wav.name}:\n{clip_err(r.stderr)}")
+        die(f"loudness measurement failed for {wav.name}:\n{clip_err(r.stderr)}", code="tts_failed")
     m = re.search(r"\{[^{}]*\}", r.stderr)
     try:
         d = json.loads(m.group(0)) if m else {}
@@ -108,7 +111,7 @@ def match_loudness(wav: Path) -> float:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-i", str(wav), "-af", f"volume={gain:.4f}dB", "-c:a", "pcm_s16le", str(tmp)],
                            capture_output=True, text=True)
         if r.returncode != 0 or _valid_wav(tmp) is None:
-            die(f"loudness matching failed for {wav.name}:\n{clip_err(r.stderr)}")
+            die(f"loudness matching failed for {wav.name}:\n{clip_err(r.stderr)}", code="tts_failed")
         os.replace(tmp, wav)
     finally:
         tmp.unlink(missing_ok=True)
@@ -135,13 +138,13 @@ def synth_qwen3(speak: Path, jobs: list[tuple[str, str, Path]], voice: str) -> N
         try:
             r = run_guarded(cmd, stdin=json.dumps(req), timeout=timeout, capture=True, capture_stderr=False)
         except subprocess.TimeoutExpired:
-            die(f"Qwen3-TTS timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)")
+            die(f"Qwen3-TTS timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)", code="tts_failed")
         try:
             res = json.loads(r.stdout)["results"]["q"] if r.returncode == 0 and r.stdout.strip() else {"error": "worker crashed"}
         except (json.JSONDecodeError, KeyError, TypeError):
             res = {"error": "worker returned malformed JSON"}
         if res.get("error"):
-            die(f"Qwen3-TTS failed: {res['error']}")
+            die(f"Qwen3-TTS failed: {res['error']}", code="tts_failed")
         for sid, _, wav in jobs:
             os.replace(res["scenes"][sid]["wav"], wav)
     finally:
@@ -163,14 +166,14 @@ def synth(speak: Path, text: str, wav: Path, model: str, voice: str, speed: floa
         try:
             r = run_guarded(cmd, stdin=text, timeout=timeout, capture=True)
         except subprocess.TimeoutExpired:
-            die(f"TTS timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)")
+            die(f"TTS timed out after {timeout:.0f}s (set $EXPLAINER_TTS_TIMEOUT to override)", code="tts_failed")
         if r.returncode == 0 and wav.exists():
             return
         if attempt == 1 and re.search(r"No module named|ModuleNotFoundError|No such file|Failed to spawn", r.stderr):
             print("[setup] syncing tts environment (first run only)...", file=sys.stderr, flush=True)
             sync_uv_env(speak)
             continue
-        die(f"TTS failed:\n{clip_err(r.stderr)}")
+        die(f"TTS failed:\n{clip_err(r.stderr)}", code="tts_failed")
 
 
 def tts_timed_scenes(jobs: list[tuple[str, str, Path, str]], vid: str, lang: str = "en") -> tuple[dict, dict]:
@@ -187,7 +190,7 @@ def tts_timed_scenes(jobs: list[tuple[str, str, Path, str]], vid: str, lang: str
         f = tts_words_path(wav)
         if not f.exists():
             if lang != "en":
-                print(f"warning: {vid}/{sid}: the TTS wrote no word times; using forced alignment for this scene", file=sys.stderr)
+                warn(f"{vid}/{sid}: the TTS wrote no word times; using forced alignment for this scene")
             continue  # audio from before --timings existed, or from a model without timings (qwen3)
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -199,14 +202,13 @@ def tts_timed_scenes(jobs: list[tuple[str, str, Path, str]], vid: str, lang: str
             if dur is None:
                 raise ValueError("audio file is unreadable or empty")
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
-            print(f"warning: {vid}/{sid}: corrupt TTS timings ({e}); discarding cache and using forced alignment", file=sys.stderr)
+            warn(f"{vid}/{sid}: corrupt TTS timings ({e}); discarding cache and using forced alignment")
             f.unlink(missing_ok=True)
             continue
         bad = "its tokens do not match the spoken text" if items is None else \
             timing.validate_alignment(items, text, dur)
         if bad:
-            print(f"warning: {vid}/{sid}: TTS word times unusable ({bad}); using forced alignment for this scene",
-                  file=sys.stderr)
+            warn(f"{vid}/{sid}: TTS word times unusable ({bad}); using forced alignment for this scene")
             continue
         (approx if data.get("approx") else out)[sid] = items
     return out, approx
@@ -230,15 +232,15 @@ def align_scenes(speak: Path, adir: Path, jobs: list[tuple[str, str, Path, str]]
                     out[sid] = c["words"]
                     continue
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError) as e:
-                print(f"warning: {vid}/{sid}: corrupt alignment cache ({e}); re-aligning", file=sys.stderr)
+                warn(f"{vid}/{sid}: corrupt alignment cache ({e}); re-aligning")
                 cache.unlink(missing_ok=True)
         todo.append((sid, text, wav, key, cache))
     if not todo:
         return out
     print(f"[align] {vid}: {len(todo)} scene(s) with {ALIGN_MODEL} ({ALIGN_LANGUAGE[lang]})", flush=True)
     if lang != "en":
-        print(f"warning: {vid}: forced alignment for {ALIGN_LANGUAGE[lang]} is unverified (Qwen3-ForcedAligner does not list it); "
-              f"results are validated and rejected if implausible", file=sys.stderr)
+        warn(f"{vid}: forced alignment for {ALIGN_LANGUAGE[lang]} is unverified (Qwen3-ForcedAligner does not list it); "
+              f"results are validated and rejected if implausible")
     announce_model_download_if_missing(ALIGN_MODEL, "~1.3 GB")
     req = json.dumps({"items": [{"id": sid, "wav": str(wav), "text": text} for sid, text, wav, _, _ in todo]})
     cmd = [find_uv(), "run", "--no-sync", "--project", str(speak), "python", str(SKILL / "align_worker.py"), "--model", ALIGN_MODEL,
@@ -247,29 +249,28 @@ def align_scenes(speak: Path, adir: Path, jobs: list[tuple[str, str, Path, str]]
     try:
         r = run_guarded(cmd, stdin=req, timeout=timeout, capture=True)
     except subprocess.TimeoutExpired:
-        print(
-            f"warning: alignment timed out after {timeout:.0f}s (set $EXPLAINER_ALIGN_TIMEOUT to override); "
-            "falling back to approximate/even-spread timing",
-            file=sys.stderr,
+        warn(
+            f"alignment timed out after {timeout:.0f}s (set $EXPLAINER_ALIGN_TIMEOUT to override); "
+            "falling back to approximate/even-spread timing"
         )
         return out
     if r.returncode != 0:
-        print(f"warning: alignment failed; scenes fall back to the TTS's approximate times if it gave any, else an even spread:\n{clip_err(r.stderr)}", file=sys.stderr)
+        warn(f"alignment failed; scenes fall back to the TTS's approximate times if it gave any, else an even spread:\n{clip_err(r.stderr)}")
         return out
     try:
         results = json.loads(r.stdout)["results"]
     except (json.JSONDecodeError, KeyError, TypeError) as e:
-        print(f"warning: alignment output invalid ({e}); falling back to approximate/even-spread timing", file=sys.stderr)
+        warn(f"alignment output invalid ({e}); falling back to approximate/even-spread timing")
         return out
     for sid, text, wav, key, cache in todo:
         items = results.get(sid, [])
         dur = _valid_wav(wav)
         if dur is None:
-            print(f"warning: {vid}/{sid}: unreadable wav during alignment; skipping cache", file=sys.stderr)
+            warn(f"{vid}/{sid}: unreadable wav during alignment; skipping cache")
             continue
         bad = timing.validate_alignment(items, text, dur)
         if bad:
-            print(f"warning: {vid}/{sid}: alignment rejected ({bad}); using even-spread timing for this scene", file=sys.stderr)
+            warn(f"{vid}/{sid}: alignment rejected ({bad}); using even-spread timing for this scene")
             continue
         atomic_write_text(cache, json.dumps({"key": key, "words": items}, ensure_ascii=False))
         out[sid] = items
@@ -281,12 +282,12 @@ def pick_voice(lang: str, vid: str, model: str | None, voice: str | None) -> tup
     are ignored with a warning, so one command can serve a mix of English and Arabic scripts."""
     default_model = LANG_MODEL[lang]
     if model and model not in ({"kokoro", "qwen3"} if lang == "en" else {"silma"}):
-        print(f"warning: {vid}: --model {model} is not available for language \"{lang}\"; using {default_model}", file=sys.stderr)
+        warn(f"{vid}: --model {model} is not available for language \"{lang}\"; using {default_model}")
         model = None
     model = model or default_model
     if lang == "en":
         if voice == "default" or (voice and voice.endswith(".wav")):
-            print(f"warning: {vid}: voice '{voice}' is for Arabic scripts; using the English default", file=sys.stderr)
+            warn(f"{vid}: voice '{voice}' is for Arabic scripts; using the English default")
             voice = None
         return model, voice or ("Ryan" if model == "qwen3" else "af_heart"), ""
     # ar: SILMA speaks with its built-in voice ("default") or clones a reference recording (a .wav path)
@@ -294,7 +295,7 @@ def pick_voice(lang: str, vid: str, model: str | None, voice: str | None) -> tup
         if voice.lower().endswith(".wav"):
             ref = Path(voice).expanduser()
             if not ref.is_file():
-                die(f"voice file not found: {voice}")
+                die(f"voice file not found: {voice}", code="not_found")
             txt = ref.with_suffix(".txt")
             if not txt.is_file():
                 # Without a transcript SILMA would download Whisper (~1.6 GB) to transcribe the clip.
@@ -302,26 +303,35 @@ def pick_voice(lang: str, vid: str, model: str | None, voice: str | None) -> tup
             h = hashlib.sha256(ref.read_bytes())
             h.update(txt.read_bytes())  # the transcript changes the voice too, so it is part of the cache key
             return model, str(ref.resolve()), h.hexdigest()[:16]
-        print(f"warning: {vid}: voice '{voice}' is not an Arabic voice (use 'default' or a .wav reference); using default", file=sys.stderr)
+        warn(f"{vid}: voice '{voice}' is not an Arabic voice (use 'default' or a .wav reference); using default")
     return model, "default", ""
+
+
+def _ensure_safe_dir(workdir: Path, path: Path) -> None:
+    cur = workdir
+    for part in path.relative_to(workdir).parts:
+        cur = cur / part
+        if cur.is_symlink() or (cur.exists() and (not cur.is_dir() or not inside(workdir, cur))):
+            die(f"{cur} is a symlink, escapes the workdir, or is not a directory", code="workdir_invalid")
+    path.mkdir(parents=True, exist_ok=True)
 
 
 def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | None, cli_speed: float | None, strict: bool = False) -> None:
     if model == 'qwen3' and cli_speed not in (None, 1.0):
-        print('warning: --speed is ignored by Qwen3-TTS', file=sys.stderr)
+        warn('--speed is ignored by Qwen3-TTS')
     speak = find_speak()
     en_say = pronouncer(workdir)
     scripts = load_scripts(workdir, ids)
     warn_unspoken_acronyms(workdir, scripts)
     problems = validate_all(scripts, workdir, strict)
     if problems:
-        die("script errors:\n  " + "\n  ".join(problems))
+        die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
     problems, diagrams = check_mermaid(workdir, scripts)
     if problems:
-        die("script errors:\n  " + "\n  ".join(problems))
+        die("script errors:\n  " + "\n  ".join(problems), code="script_invalid")
     fig_errs, figures = stage_figures(workdir, scripts)
     if fig_errs:
-        die("script errors:\n  " + "\n  ".join(fig_errs))
+        die("script errors:\n  " + "\n  ".join(fig_errs), code="script_invalid")
 
     def build_full(vid: str, script: dict) -> list[dict]:
         out = []
@@ -346,21 +356,22 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
     announced_models: set[str] = set()
 
     for vid, script in scripts:
+        events.stage("audio", vid)
         lang = lang_of(script)
         speed = resolve_speed(script, cli_speed, workdir)   # --speed, else the style's default speed, else 1.0
         speakers = script.get("speakers")
         if speakers and voice:
-            die(f"{vid}: --voice cannot be combined with a script that has speakers (each speaker's own voice is used)")
+            die(f"{vid}: --voice cannot be combined with a script that has speakers (each speaker's own voice is used)", code="usage")
         if speakers and model == "qwen3":
-            die(f"{vid}: --model qwen3 cannot be combined with a script that has speakers (two-voice dialogue needs kokoro)")
+            die(f"{vid}: --model qwen3 cannot be combined with a script that has speakers (two-voice dialogue needs kokoro)", code="usage")
         vmodel, vvoice, vfinger = pick_voice(lang, vid, model, resolve_voice(script, voice, workdir))
         # Voice precedence: the scene's speaker, then --voice, then the style default, then the language default.
         scene_voice = {sc["id"]: speakers[sc["speaker"]]["voice"] if speakers else vvoice for sc in script["scenes"]}
         say = en_say if lang == "en" else (lambda t: t)    # Arabic narration is spoken as written (it carries its own vowels)
         adir = workdir / "public/audio" / vid
-        adir.mkdir(parents=True, exist_ok=True)
-        (workdir / "public/data").mkdir(parents=True, exist_ok=True)
-        (workdir / "transcripts").mkdir(parents=True, exist_ok=True)
+        _ensure_safe_dir(workdir, adir)
+        _ensure_safe_dir(workdir, workdir / "public/data")
+        _ensure_safe_dir(workdir, workdir / "transcripts")
         prepared, pending = [], []
         for sc in script["scenes"]:
             text = say(sc["narration"])
@@ -376,7 +387,7 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
             cached_dur = _valid_wav(wav) if cached_stamp == digest else None
             if cached_dur is None:
                 if cached_stamp == digest and wav.exists():
-                    print(f"warning: {vid}/{sc['id']}: cached audio is empty or corrupt; re-synthesizing", file=sys.stderr)
+                    warn(f"{vid}/{sc['id']}: cached audio is empty or corrupt; re-synthesizing")
                 pending.append((sc["id"], text, wav, stamp, digest))
             prepared.append([sc, text, wav, cached_dur, digest])
         for _, _, wav, stamp, _ in pending:
@@ -387,10 +398,13 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
                 announce_model_download_if_missing(QWEN3_REPO, "~3.5 GB", announced_models)
                 print(f"[tts] {vid}: {len(pending)} scene(s) with Qwen3-TTS ({vvoice})", flush=True)
                 synth_qwen3(speak, [(sid, t, w) for sid, t, w, _, _ in pending], vvoice)
+                ticker = events.Progress("audio", vid, len(pending))
                 for sid, _, wav, stamp, digest in pending:
                     if _valid_wav(wav) is None:
-                        die(f"TTS produced invalid audio for {vid}/{sid}: {wav}")
+                        die(f"TTS produced invalid audio for {vid}/{sid}: {wav}", code="tts_failed")
                     atomic_write_text(stamp, digest)
+                    events.artifact("wav", wav, workdir)
+                    ticker.advance()
         else:
             if pending:
                 if vmodel == "kokoro":
@@ -401,14 +415,17 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
             # Scenes of one voice run back to back (first-seen voice first, scene order kept within a voice).
             voice_rank = {v: i for i, v in enumerate(dict.fromkeys(scene_voice[p[0]] for p in pending))}
             pending.sort(key=lambda p: voice_rank[scene_voice[p[0]]])
+            ticker = events.Progress("audio", vid, total_pending)
             for idx, (sid, text, wav, stamp, digest) in enumerate(pending, 1):
                 print(f"[tts] {vid}/{sid} ({idx}/{total_pending})" + (f" ({vmodel}, {lang})" if lang != "en" else ""), flush=True)
                 synth(speak, text, wav, vmodel, scene_voice[sid], speed, lang)
                 if _valid_wav(wav) is None:
-                    die(f"TTS produced invalid audio for {vid}/{sid}: {wav}")
+                    die(f"TTS produced invalid audio for {vid}/{sid}: {wav}", code="tts_failed")
                 if speakers:   # before the stamp: a stamp always means "synthesised and levelled", so the gain is never applied twice
                     match_loudness(wav)
                 atomic_write_text(stamp, digest)
+                events.artifact("wav", wav, workdir)
+                ticker.advance()
         for p in prepared:
             if p[3] is None:
                 p[3] = wav_seconds(p[2])
@@ -424,8 +441,8 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
         aligned.update(align_scenes(speak, adir, [j for j in jobs if j[0] not in aligned], vid, lang))
         for sid, items in approx.items():
             if sid not in aligned:   # last resort before an even spread: the TTS's own estimate
-                print(f"warning: {vid}/{sid}: using the TTS's approximate word times (forced alignment failed); "
-                      f"reveals and captions may be a little off", file=sys.stderr)
+                warn(f"{vid}/{sid}: using the TTS's approximate word times (forced alignment failed); "
+                      f"reveals and captions may be a little off")
                 aligned[sid] = items
         scenes, md = [], [f"# {script['title']}\n"]
         # mermaid scenes get their rendered svg (and layout, when animated) under mermaidRendered so visual stays strictly schema-conformant
@@ -453,14 +470,14 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
                     it = iter(times)
                     timing_data["revealSec"] = [0.0 if c else next(it) for c in carried]
                     if fb:
-                        print(f"warning: {vid}/{sc['id']}: no keyword match for item(s) {[i + 1 for i in fb]}; "
-                              f"placed by interpolation. Add \"cues\": [...] to this scene to pin them.", file=sys.stderr)
+                        warn(f"{vid}/{sc['id']}: no keyword match for item(s) {[i + 1 for i in fb]}; "
+                              f"placed by interpolation. Add \"cues\": [...] to this scene to pin them.")
             if sc.get("focus"):
                 ftimes, missing = timing.focus_times([say(f["at"]) for f in sc["focus"]], text, items, dur)
                 timing_data["focusSec"] = [{"t": t, "on": f["on"]} for t, f in zip(ftimes, sc["focus"])]
                 for i in missing:
-                    print(f"warning: {vid}/{sc['id']}: focus phrase \"{sc['focus'][i]['at']}\" not found in the spoken "
-                          f"text (a pronunciation fix changed it?); placed after the previous focus.", file=sys.stderr)
+                    warn(f"{vid}/{sc['id']}: focus phrase \"{sc['focus'][i]['at']}\" not found in the spoken "
+                          f"text (a pronunciation fix changed it?); placed after the previous focus.")
             scenes.append({**sc, "audio": f"audio/{vid}/{sc['id']}.wav", "durationSec": round(dur, 3),
                            "frames": math.ceil((LEAD + dur + TAIL) * FPS), "leadFrames": round(LEAD * FPS), **timing_data})
             who = f" - {esc(speakers[sc['speaker']]['name'])} ({esc(speakers[sc['speaker']]['role'])})" if speakers else ""
@@ -480,6 +497,8 @@ def cmd_audio(workdir: Path, ids: list[str], model: str | None, voice: str | Non
                 indent=1,
             ),
         )
+        events.artifact("json", workdir / "public/data" / f"{vid}.json", workdir)
         md.append(f"\n_Total runtime: {total / FPS:.0f}s_\n")
         atomic_write_text(workdir / "transcripts" / f"{vid}.md", "\n".join(md))
+        events.artifact("md", workdir / "transcripts" / f"{vid}.md", workdir)
         print(f"[done] {vid}: {len(scenes)} scenes, {total / FPS:.0f}s", flush=True)

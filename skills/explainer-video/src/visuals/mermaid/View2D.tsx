@@ -84,6 +84,7 @@ const drawClip = (d: string, len: number, p: number, toPx: (x: number, y: number
   for (let k = 0; k <= SAMPLES; k++) {
     const at = (upTo * k) / SAMPLES;
     const pt = getPointAtLength(d, at), tg = getTangentAtLength(d, Math.min(at, Math.max(0, len - 0.01)));
+    if (!pt || !tg) continue;
     const tl = Math.hypot(tg.x, tg.y) || 1;
     const ux = tg.x / tl, uy = tg.y / tl;
     // reach a little behind the start and past the tip
@@ -93,7 +94,7 @@ const drawClip = (d: string, len: number, p: number, toPx: (x: number, y: number
     left.push(`${lx.toFixed(1)}px ${ly.toFixed(1)}px`);
     right.unshift(`${rx.toFixed(1)}px ${ry.toFixed(1)}px`);
   }
-  return `polygon(${[...left, ...right].join(', ')})`;
+  return left.length >= 2 ? `polygon(${[...left, ...right].join(', ')})` : undefined;
 };
 
 type Props = {
@@ -183,9 +184,11 @@ export const MermaidLayers: React.FC<Props> = ({layout: l, width, height, appear
     if (p.d && raw >= 1 && f.cur && [...f.cur].some((k) => k.includes('->') && lineNamed(p, normName(k)))) {
       const len = lens.get(p.name)!;
       const pt = getPointAtLength(p.d, ((((frame - lead) % TOKEN_PERIOD) + TOKEN_PERIOD) % TOKEN_PERIOD / TOKEN_PERIOD) * len);
-      const [cx, cy] = toPx(pt.x + (p.dx ?? 0), pt.y + (p.dy ?? 0));
-      tokens.push(<div key={p.name} style={{position: 'absolute', left: cx - 9, top: cy - 9, width: 18, height: 18, borderRadius: 9,
-        background: C.secondary, border: `3px solid ${C.ink}`, boxSizing: 'border-box', opacity: f.p}} />);
+      if (pt) {
+        const [cx, cy] = toPx(pt.x + (p.dx ?? 0), pt.y + (p.dy ?? 0));
+        tokens.push(<div key={p.name} style={{position: 'absolute', left: cx - 9, top: cy - 9, width: 18, height: 18, borderRadius: 9,
+          background: C.secondary, border: `3px solid ${C.ink}`, boxSizing: 'border-box', opacity: f.p}} />);
+      }
     }
     return <Img key={p.name} src={staticFile(`${l.dir}/${p.file}`)} style={style} />;
   });

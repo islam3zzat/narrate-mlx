@@ -1,0 +1,11 @@
+[project]
+name = "narrate-mcp"
+version = "0.1.0"
+description = "Local stdio MCP server that runs narrate-mlx jobs (speak first) as asynchronous, cancellable jobs"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mcp==2.3.0",
+]
+
+[tool.uv]
+package = false

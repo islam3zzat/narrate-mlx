@@ -10,7 +10,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureCachedBundle, startBundleServer } from './bundle-cache.mjs';
-import { createProgressTracker } from './render-progress.mjs';
+import { createBrowserTracker } from './browser-tracker.mjs';
+import { createEventWriter, createProgressTracker } from './render-progress.mjs';
 
 const cfg = JSON.parse(fs.readFileSync(0, 'utf8'));
 if (!cfg.videos || cfg.videos.length === 0) {
@@ -27,33 +28,28 @@ const bundleServer = await startBundleServer({
 });
 const serveUrl = bundleServer.serveUrl;
 
-const openBrowsers = new Set();
+const tracker = createBrowserTracker({ open: openBrowser });
 const activeFfmpegs = new Set();
-let cleaned = false;
+let cleanupPromise = null;
 
 async function cleanup() {
-  if (cleaned) return;
-  cleaned = true;
-  for (const ff of activeFfmpegs) {
-    try { ff.kill('SIGKILL'); } catch {}
-  }
-  activeFfmpegs.clear();
-  await Promise.allSettled(
-    [...openBrowsers].map(async (b) => {
-      try {
-        await b.close({ silent: true });
-      } catch {}
-    }),
-  );
-  openBrowsers.clear();
-  try {
-    await bundleServer.close();
-  } catch {}
-  if (bundleInfo.ephemeral) {
+  if (cleanupPromise) return cleanupPromise;
+  cleanupPromise = (async () => {
+    for (const ff of activeFfmpegs) {
+      try { ff.kill('SIGKILL'); } catch {}
+    }
+    activeFfmpegs.clear();
+    await tracker.closeAll();
     try {
-      fs.rmSync(bundleInfo.bundleDir, { recursive: true, force: true });
+      await bundleServer.close();
     } catch {}
-  }
+    if (bundleInfo.ephemeral) {
+      try {
+        fs.rmSync(bundleInfo.bundleDir, { recursive: true, force: true });
+      } catch {}
+    }
+  })();
+  return cleanupPromise;
 }
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
@@ -186,6 +182,11 @@ async function renderChunkToTs({ chunk, v, browser, browserExecutable, chromiumO
   }
 }
 
+const emitEvent = createEventWriter();
+// ffmpeg and Chrome are spawned later and inherit process.env: they must not see the stream's location
+delete process.env.NARRATE_EVENTS;
+delete process.env.NARRATE_EVENTS_FILE;
+
 try {
   const browserExecutable = cfg.browserExecutable || undefined;
 
@@ -208,17 +209,17 @@ try {
       (sum, ch) => sum + (Array.isArray(ch.runs) ? ch.runs.length : (ch.end - ch.start + 1)),
       0,
     );
-    const progress = createProgressTracker({ vid: v.vid, totalFrames: totalRenderFrames });
+    emitEvent?.({ ev: 'stage', name: 'render', vid: v.vid });
+    const progress = createProgressTracker({ vid: v.vid, totalFrames: totalRenderFrames, emit: emitEvent });
 
     await Promise.all(
       v.chunks.map(async (chunk) => {
         fs.mkdirSync(path.dirname(chunk.output), { recursive: true });
-        const browser = await openBrowser('chrome', {
+        const browser = await tracker.launch('chrome', {
           browserExecutable,
           chromiumOptions,
           logLevel: 'error',
         });
-        openBrowsers.add(browser);
         try {
           await renderChunkToTs({
             chunk,
@@ -230,7 +231,7 @@ try {
             onFrame: () => progress.onFrame(1),
           });
         } finally {
-          openBrowsers.delete(browser);
+          tracker.release(browser);
           try {
             await browser.close({ silent: true });
           } catch {}

@@ -15,6 +15,7 @@ from unittest import mock
 
 import audio
 import env
+import mermaid_host
 import render
 
 TESTS_DIR = Path(__file__).resolve().parent / "tests"
@@ -216,6 +217,238 @@ class ProcessResilienceTests(unittest.TestCase):
                     break
             else:
                 self.fail(f"TTS worker process {child_pid} was not reaped after timeout")
+
+    def test_render_mermaid_interrupt_sends_sigterm_before_sigkill_and_caps_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workdir = root / "wd"
+            (workdir / "public").mkdir(parents=True)
+            sig_log = root / "sigs"
+            ready = root / "ready"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_node = bin_dir / "node"
+            fake_node.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib, signal, sys, time\n"
+                f"log = pathlib.Path({str(sig_log)!r})\n"
+                "log.write_text(' '.join(sys.argv[1:]) + '\\n')\n"
+                "def on_term(s, f):\n"
+                "    with log.open('a') as fh: fh.write('SIGTERM\\n')\n"
+                "    sys.exit(2)\n"
+                "signal.signal(signal.SIGTERM, on_term)\n"
+                f"pathlib.Path({str(ready)!r}).write_text('1')\n"
+                "while True: time.sleep(0.05)\n",
+                encoding="utf-8",
+            )
+            fake_node.chmod(0o755)
+
+            orig_popen = subprocess.Popen
+
+            def interrupt_when_ready(*a, **kw):
+                p = orig_popen(*a, **kw)
+                orig_comm = p.communicate
+
+                def comm_then_interrupt(input=None, timeout=None):
+                    p.communicate = orig_comm
+                    deadline = time.monotonic() + 5.0
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    raise KeyboardInterrupt()
+
+                p.communicate = comm_then_interrupt
+                return p
+
+            items = [{"key": f"v/s{i}", "code": f"flowchart TD\n  A{i} --> B{i}", "theme": "cel-sky"} for i in range(10)]
+            with (
+                mock.patch.object(mermaid_host, "tool_env", return_value={"PATH": f"{bin_dir}:{os.environ['PATH']}"}),
+                mock.patch.object(mermaid_host, "ensure_deps"),
+                mock.patch.object(mermaid_host, "browser_exe", return_value=None),
+                mock.patch.object(mermaid_host.subprocess, "Popen", side_effect=interrupt_when_ready),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    mermaid_host.render_mermaid(workdir, items)
+
+            lines = sig_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--budget-ms 125000", lines[0])
+            self.assertIn("SIGTERM", lines[1:])
+
+    def test_prune_mermaid_cache_keeps_active_and_evicts_oldest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "mermaid"
+            out_dir.mkdir()
+            for idx in range(5):
+                h = f"hash{idx:02d}"
+                (out_dir / f"{h}.svg").write_text("<svg/>", encoding="utf-8")
+                meta = out_dir / f"{h}.json"
+                meta.write_text("{}", encoding="utf-8")
+                os.utime(meta, (1000 + idx * 10, 1000 + idx * 10))
+                (out_dir / h).mkdir()
+                (out_dir / h / "base.svg").write_text("<svg/>", encoding="utf-8")
+            # Even if hash00 is oldest, it is in keep_hashes so hash01 and hash02 are evicted instead.
+            mermaid_host._prune_mermaid_cache(out_dir, {"hash00"}, max_entries=3)
+            remaining = sorted(p.stem for p in out_dir.glob("*.json"))
+            self.assertEqual(remaining, ["hash00", "hash03", "hash04"])
+            self.assertFalse((out_dir / "hash01.svg").exists())
+            self.assertFalse((out_dir / "hash01").exists())
+            self.assertTrue((out_dir / "hash00").is_dir())
+
+    def test_run_guarded_kill_grace_kills_sigterm_stubborn_child_after_grace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            term_file = Path(tmp) / "termed"
+            script = (
+                "import pathlib, signal, time\n"
+                f"signal.signal(signal.SIGTERM, lambda s, f: pathlib.Path({str(term_file)!r}).write_text('1'))\n"
+                "time.sleep(30)\n"
+            )
+            t0 = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                env.run_guarded([sys.executable, "-c", script], timeout=0.2, kill_grace=0.6)
+            dt = time.monotonic() - t0
+            self.assertTrue(term_file.exists())
+            self.assertGreaterEqual(dt, 0.5)
+            self.assertLess(dt, 4.0)
+
+    def test_worker_force_close_kills_only_a_still_running_browser(self) -> None:
+        """T-013 L1: after the close race, SIGKILL only when the child has neither exited nor been signalled (pid reuse)."""
+        import re
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not found")
+        harness = r"""
+import { forceCloseBrowser } from './browser-tracker.mjs';
+const kills = [];
+process.kill = (pid, sig) => { kills.push([pid, sig]); return true; };
+const mk = (proc, closeHangs) => ({ process: () => proc, close: () => closeHangs ? new Promise(() => {}) : Promise.resolve() });
+const cases = {
+  running: mk({ pid: 4242, exitCode: null, signalCode: null }, false),
+  exited: mk({ pid: 4242, exitCode: 0, signalCode: null }, false),
+  exited_nonzero: mk({ pid: 4242, exitCode: 1, signalCode: null }, false),
+  signalled: mk({ pid: 4242, exitCode: null, signalCode: 'SIGTERM' }, false),
+  pid_one: mk({ pid: 1, exitCode: null, signalCode: null }, false),
+  self: mk({ pid: process.pid, exitCode: null, signalCode: null }, false),
+  parent: mk({ pid: process.ppid, exitCode: null, signalCode: null }, false),
+  no_process: { process: () => null, close: () => Promise.resolve() },
+  throws: { process: () => { throw new Error('x'); }, close: () => Promise.resolve() },
+};
+const out = {};
+for (const [name, b] of Object.entries(cases)) { kills.length = 0; await forceCloseBrowser(b); out[name] = kills.map((k) => k.join(':')); }
+console.log(JSON.stringify(out));
+"""
+        src_dir = Path(__file__).resolve().parent / "src"
+        for worker in ("render-worker.mjs", "still-worker.mjs"):
+            self.assertIn("./browser-tracker.mjs", (src_dir / worker).read_text(encoding="utf-8"), worker)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "t.mjs"
+            f.write_text(harness.replace("./browser-tracker.mjs", (src_dir / "browser-tracker.mjs").as_uri()), encoding="utf-8")
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual(got["running"], ["-4242:SIGKILL", "4242:SIGKILL"])
+        for name in ("exited", "exited_nonzero", "signalled", "pid_one", "self", "parent", "no_process", "throws"):
+            self.assertEqual(got[name], [], name)
+
+    def test_signal_during_browser_launch_still_closes_the_browser(self) -> None:
+        """T-013 QA-1: a shutdown that lands while openBrowser is still starting Chrome must close that browser too."""
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not found")
+        harness = r"""
+import { createBrowserTracker } from 'TRACKER';
+const closed = [];
+const mkBrowser = (name) => ({ name });
+const force = async (b) => { closed.push(b.name); };
+const out = {};
+
+// 1. closeAll() while the launch is pending (a SIGTERM during startup): the browser that arrives is force-closed
+{
+  closed.length = 0;
+  let resolveLaunch;
+  const t = createBrowserTracker({ open: () => new Promise((r) => { resolveLaunch = r; }), force, launchWaitMs: 2000 });
+  const launched = t.launch('chrome').then(() => 'resolved', (e) => 'rejected:' + e.message);
+  const closing = t.closeAll();
+  setTimeout(() => resolveLaunch(mkBrowser('slow')), 50);
+  await closing;
+  out.during = { closed: [...closed], caller: await launched };
+}
+// 2. launch slower than the bound: the late browser is closed by launch() itself, closeAll does not hang
+{
+  closed.length = 0;
+  let resolveLaunch;
+  const t = createBrowserTracker({ open: () => new Promise((r) => { resolveLaunch = r; }), force, launchWaitMs: 30 });
+  const launched = t.launch('chrome').then(() => 'resolved', (e) => 'rejected:' + e.message);
+  const t0 = Date.now();
+  await t.closeAll();
+  out.late = { waitedMs: Date.now() - t0, closedAfterSweep: [...closed] };
+  resolveLaunch(mkBrowser('late'));
+  out.late.caller = await launched;
+  out.late.closed = [...closed];
+}
+// 3. normal flow: launched, released browsers are not touched; unreleased ones are closed; no new launch after shutdown
+{
+  closed.length = 0;
+  const t = createBrowserTracker({ open: async (n) => mkBrowser(n), force });
+  const a = await t.launch('a');
+  const b = await t.launch('b');
+  t.release(a);
+  await t.closeAll();
+  out.normal = { closed: [...closed] };
+  out.after = await t.launch('c').then(() => 'resolved', (e) => 'rejected:' + e.message);
+}
+// 4. launch failure propagates and leaves nothing pending
+{
+  const t = createBrowserTracker({ open: async () => { throw new Error('boom'); }, force });
+  out.fail = await t.launch('x').then(() => 'resolved', (e) => e.message);
+  await t.closeAll();
+}
+console.log(JSON.stringify(out));
+"""
+        tracker = (Path(__file__).resolve().parent / "src" / "browser-tracker.mjs").as_uri()
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "t.mjs"
+            f.write_text(harness.replace("TRACKER", tracker), encoding="utf-8")
+            r = subprocess.run([node, str(f)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertEqual(got["during"], {"closed": ["slow"], "caller": "rejected:shutting down"})
+        self.assertEqual(got["late"]["closedAfterSweep"], [])
+        self.assertLess(got["late"]["waitedMs"], 1500)
+        self.assertEqual(got["late"]["closed"], ["late"])
+        self.assertEqual(got["normal"], {"closed": ["b"]})
+        self.assertEqual(got["after"], "rejected:shutting down")
+        self.assertEqual(got["fail"], "boom")
+
+    def test_workers_launch_browsers_through_the_tracker(self) -> None:
+        """T-013 QA-1: the workers must not call openBrowser directly (the tracker is what survives a signal during launch)."""
+        src_dir = Path(__file__).resolve().parent / "src"
+        for worker in ("render-worker.mjs", "still-worker.mjs"):
+            text = (src_dir / worker).read_text(encoding="utf-8")
+            self.assertIn("tracker.launch('chrome'", text, worker)
+            self.assertIn("tracker.closeAll()", text, worker)
+            self.assertNotRegex(text, r"await openBrowser\(", worker)
+
+    def test_cmd_audio_rejects_symlinked_public_audio_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wd = root / "wd"
+            (wd / "scripts").mkdir(parents=True)
+            (wd / "public" / "audio").mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            os.symlink(outside, wd / "public" / "audio" / "demo")
+            script = {"title": "Demo", "scenes": [{"id": "s01", "narration": "Hello world.", "visual": {"type": "title", "text": "Hello"}}]}
+            (wd / "scripts" / "demo.json").write_text(json.dumps(script), encoding="utf-8")
+            with (
+                mock.patch.object(audio, "find_speak", return_value=root / "speak"),
+                mock.patch.object(audio, "validate_all", return_value=[]),
+                mock.patch.object(audio, "check_mermaid", return_value=([], {})),
+                mock.patch.object(audio, "stage_figures", return_value=([], {})),
+                self.assertRaises(SystemExit) as cm,
+            ):
+                audio.cmd_audio(wd, ["demo"], None, None, None)
+            self.assertIn("workdir_invalid" if "workdir_invalid" in str(cm.exception) else "symlink", str(cm.exception))
 
 
 if __name__ == "__main__":

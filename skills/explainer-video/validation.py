@@ -8,7 +8,7 @@ import unicodedata
 from pathlib import Path
 
 import timing
-from env import MAX_WORDS, SKILL, TASHKEEL_MIN, die, english_voices, inside, run_cli
+from env import MAX_WORDS, SKILL, TASHKEEL_MIN, die, english_voices, inside, run_cli, warn
 from features import feature_errors, lang_of
 from mermaid_host import mermaid_static
 from figures_host import check_figures
@@ -43,25 +43,29 @@ def style_names(workdir: Path | None = None) -> list[str]:
             continue
         for p in d.glob("*.json"):
             if not (d / f"{p.stem}.md").is_file():
-                die(f"{p} has no playbook {d / (p.stem + '.md')}")
+                die(f"{p} has no playbook {d / (p.stem + '.md')}", code="script_invalid")
             names.add(p.stem)
     return sorted(names)
 
 
 def find_style(name: str, workdir: Path | None = None) -> Path:
     if not name or "/" in name or "\\" in name or ".." in name:
-        die(f"invalid style name '{name}'")
+        die(f"invalid style name '{name}'", code="usage")
     for d in style_dirs(workdir):
         p = d / f"{name}.json"
         if p.is_file():
             if not (d / f"{name}.md").is_file():
-                die(f"{p} has no playbook {d / (name + '.md')}")
+                die(f"{p} has no playbook {d / (name + '.md')}", code="script_invalid")
             return p
-    die(f"unknown style '{name}'. Known: {', '.join(style_names(workdir))}")
+    die(f"unknown style '{name}'. Known: {', '.join(style_names(workdir))}", code="not_found")
 
 
 def load_style(name: str, workdir: Path | None = None) -> dict:
-    return json.loads(find_style(name, workdir).read_text(encoding="utf-8"))
+    p = find_style(name, workdir)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        die(f"{p}: invalid JSON: {e}", code="script_invalid")
 
 
 def resolve_speed(script: dict, cli_speed: float | None, workdir: Path | None = None) -> float:
@@ -82,7 +86,11 @@ def cmd_styles(as_json: bool, workdir: Path | None = None) -> None:
     rows = []
     for n in style_names(workdir):
         p = find_style(n, workdir)
-        rows.append(json.loads(p.read_text(encoding="utf-8")) | {"playbook": str(p.with_suffix(".md"))})
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            die(f"{p}: invalid JSON: {e}", code="script_invalid")
+        rows.append(doc | {"playbook": str(p.with_suffix(".md"))})
     if as_json:
         print(json.dumps({"styles": rows}, indent=2))
         return
@@ -94,46 +102,55 @@ def cmd_styles(as_json: bool, workdir: Path | None = None) -> None:
         print(f"{'':26} playbook: {r['playbook']}")
 
 
-def ledger_context(workdir: Path, selected: list[tuple[str, dict]], strict: bool) -> tuple[dict | None, list[str]]:
-    """(context for cli.ts validate, errors). The context is None unless a selected script has a style or scene facts.
-    It holds <workdir>/ledger.json (parsed, or None), the text of its source file (or None), --strict, and every script of
-    the workdir (coverage counts all videos). Files must stay inside the workdir (no symlink escapes) and under a size cap."""
-    uses = any(isinstance(s, dict) and (s.get("style") or any(isinstance(sc, dict) and sc.get("facts") for sc in s.get("scenes") or []))
-               for _, s in selected)
+def ledger_context(workdir: Path, selected: list[tuple[str, dict]], strict: bool,
+                   candidate: tuple[str, dict] | None = None,
+                   candidate_ledger: dict | None = None) -> tuple[dict | None, list[str]]:
+    """(context for cli.ts validate, errors). The context is None unless a selected script has a style or scene facts,
+    or `candidate_ledger` is supplied (`check --candidate-ledger`). It holds <workdir>/ledger.json (or `candidate_ledger`),
+    the text of its source file (or None), --strict, and every script of the workdir (coverage counts all videos).
+    Files must stay inside the workdir (no symlink escapes) and under a size cap."""
+    uses = (candidate_ledger is not None) or any(
+        isinstance(s, dict) and (s.get("style") or any(isinstance(sc, dict) and sc.get("facts") for sc in s.get("scenes") or []))
+        for _, s in selected)
     if not uses:
         return None, []
     errs: list[str] = []
-    ledger = source = None
-    lp = workdir / "ledger.json"
-    if lp.exists() or lp.is_symlink():
-        if not inside(workdir, lp):
-            errs.append("ledger.json resolves outside the workdir; refusing to read it")
-        elif lp.stat().st_size > MAX_LEDGER_BYTES:
-            errs.append(f"ledger.json is over {MAX_LEDGER_BYTES // 1_000_000} MB")
-        else:
-            try:
-                ledger = json.loads(lp.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError) as e:
-                errs.append(f"ledger.json: invalid JSON: {e}")
-        src = ledger.get("source") if isinstance(ledger, dict) else None
-        if isinstance(src, str) and src and not src.startswith("/") and ".." not in Path(src).parts:   # zod reports a bad path
-            try:
-                sp = workdir / src
-                if sp.exists() and not inside(workdir, sp):
-                    errs.append(f"ledger.json: source \"{src[:80]}\" resolves outside the workdir; refusing to read it")
-                elif sp.is_file():
-                    if sp.stat().st_size > MAX_SOURCE_BYTES:
-                        errs.append(f"ledger.json: source \"{src[:80]}\" is over {MAX_SOURCE_BYTES // 1_000_000} MB")
-                    else:
-                        source = sp.read_text(encoding="utf-8", errors="replace")
-            except OSError as e:   # a name too long for the file system, a permission error, a vanished file
-                errs.append(f"ledger.json: source \"{src[:80]}\" cannot be read: {e.strerror or e}")
+    ledger = candidate_ledger
+    source = None
+    if candidate_ledger is None:
+        lp = workdir / "ledger.json"
+        if lp.exists() or lp.is_symlink():
+            if not inside(workdir, lp):
+                errs.append("ledger.json resolves outside the workdir; refusing to read it")
+            elif lp.stat().st_size > MAX_LEDGER_BYTES:
+                errs.append(f"ledger.json is over {MAX_LEDGER_BYTES // 1_000_000} MB")
+            else:
+                try:
+                    ledger = json.loads(lp.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                    errs.append(f"ledger.json: invalid JSON: {e}")
+    src = ledger.get("source") if isinstance(ledger, dict) else None
+    if isinstance(src, str) and src and not src.startswith("/") and ".." not in Path(src).parts:   # zod reports a bad path
+        try:
+            sp = workdir / src
+            if sp.exists() and not inside(workdir, sp):
+                errs.append(f"ledger.json: source \"{src[:80]}\" resolves outside the workdir; refusing to read it")
+            elif sp.is_file():
+                if sp.stat().st_size > MAX_SOURCE_BYTES:
+                    errs.append(f"ledger.json: source \"{src[:80]}\" is over {MAX_SOURCE_BYTES // 1_000_000} MB")
+                else:
+                    source = sp.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:   # a name too long for the file system, a permission error, a vanished file
+            errs.append(f"ledger.json: source \"{src[:80]}\" cannot be read: {e.strerror or e}")
     everything: dict = {}
     for p in sorted((workdir / "scripts").glob("*.json")):
         try:
             everything[p.stem] = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             pass
+    if candidate is not None:   # a script not yet on disk (or replacing the file of that id) counts for coverage too
+        everything[candidate[0]] = candidate[1]
+        everything = dict(sorted(everything.items(), key=lambda kv: kv[0] + ".json"))
     return {"ledger": ledger, "source": source, "strict": strict, "workdir": str(workdir), "all": everything}, errs
 
 
@@ -159,16 +176,17 @@ def check_scripts(scripts: list[tuple[str, dict]], ctx: dict | None = None) -> d
     return json.loads(run_cli(["validate"], json.dumps(payload)))
 
 
-def validate_all(scripts: list[tuple[str, dict]], workdir: Path | None = None, strict: bool = False) -> list[str]:
+def validate_all(scripts: list[tuple[str, dict]], workdir: Path | None = None, strict: bool = False,
+                 candidate: tuple[str, dict] | None = None, candidate_ledger: dict | None = None) -> list[str]:
     """Schema errors first (zod); style checks and warnings only for scripts that pass the schema. With `workdir`, a script that
-    has a style or scene facts also gets the workdir's fact ledger checked (coverage over all its videos)."""
-    ctx, errs = ledger_context(workdir, scripts, strict) if workdir else (None, [])
+    has a style or scene facts (or `candidate_ledger`) also gets the fact ledger checked (coverage over all its videos)."""
+    ctx, errs = ledger_context(workdir, scripts, strict, candidate, candidate_ledger) if workdir else (None, [])
     if errs:
         return errs
     res = check_scripts(scripts, ctx)
     led = res.pop("$ledger", {"errors": [], "warnings": []})
     for m in led["warnings"]:
-        print(f"warning: {m}", file=sys.stderr)
+        warn(f"{m}")
     for vid, s in scripts:
         errs += res[vid]["errors"]
         if not res[vid]["errors"]:
@@ -189,7 +207,7 @@ def validate(vid: str, script: dict, lint_warnings: list[str]) -> list[str]:
         where = f"{vid}/{sc['id']}"
         words = len(sc["narration"].split())
         if words > MAX_WORDS[lang]:
-            print(f"warning: {where}: {words} words is long (over ~30s); consider splitting", file=sys.stderr)
+            warn(f"{where}: {words} words is long (over ~30s); consider splitting")
         if lang == "ar":
             errs += check_arabic_narration(where, sc["narration"])
         v = sc["visual"]
@@ -197,10 +215,10 @@ def validate(vid: str, script: dict, lint_warnings: list[str]) -> list[str]:
             errs += mermaid_static(where, v["code"])
         for w in lint_warnings:
             if w.startswith(f"{where}: "):
-                print(f"warning: {w}", file=sys.stderr)
+                warn(f"{w}")
     for w in lint_warnings:   # about the whole video (style bounds, sections): "<video>: ..."
         if w.startswith(f"{vid}: "):
-            print(f"warning: {w}", file=sys.stderr)
+            warn(f"{w}")
     return errs
 
 
@@ -245,15 +263,28 @@ def check_arabic_narration(where: str, narration: str) -> list[str]:
     if not timing.has_arabic(narration):
         return [f"{where}: language is \"ar\" but the narration has no Arabic text"]
     if re.search(r"[0-9\u0660-\u0669]", narration):
-        print(f"warning: {where}: the narration contains digits; the voice does not expand them. Write numbers, times and "
-              f"percentages as Arabic words (ثَلَاثَةٌ، خَمْسُونَ بِالْمِائَةِ)", file=sys.stderr)
+        warn(f"{where}: the narration contains digits; the voice does not expand them. Write numbers, times and "
+              f"percentages as Arabic words (ثَلَاثَةٌ، خَمْسُونَ بِالْمِائَةِ)")
     latin = sorted(set(re.findall(r"[A-Za-z]+", narration)))
     if latin:
-        print(f"warning: {where}: Latin text in the narration ({', '.join(latin[:5])}{'...' if len(latin) > 5 else ''}); the voice "
-              f"cannot read it. Spell names and acronyms in Arabic script (واجِهَةُ بَرْمَجَةِ التَّطْبِيقَاتِ, أُوأُوث)", file=sys.stderr)
+        warn(f"{where}: Latin text in the narration ({', '.join(latin[:5])}{'...' if len(latin) > 5 else ''}); the voice "
+              f"cannot read it. Spell names and acronyms in Arabic script (واجِهَةُ بَرْمَجَةِ التَّطْبِيقَاتِ, أُوأُوث)")
     ar_words = [w for w in narration.split() if timing.has_arabic(w)]
     marked = sum(1 for w in ar_words if timing.AR_DIACRITICS.search(w))
     if ar_words and marked / len(ar_words) < TASHKEEL_MIN:
-        print(f"warning: {where}: only {marked} of {len(ar_words)} Arabic words carry vowel marks (tashkeel). The voice "
-              f"guesses the vowels of bare text and often guesses wrong; vowel the narration fully", file=sys.stderr)
+        warn(f"{where}: only {marked} of {len(ar_words)} Arabic words carry vowel marks (tashkeel). The voice "
+              f"guesses the vowels of bare text and often guesses wrong; vowel the narration fully")
     return []
+
+
+def split_where(msg: str, vids) -> tuple[str | None, str | None, str]:
+    """(video, scene id, rest) from a message that starts "<video>/<scene>: ..." or "<video>: ..." for a known video id;
+    (None, None, msg) for anything else (ledger, style and project-level messages). Pure; the longest matching id wins."""
+    for vid in sorted(vids, key=len, reverse=True):
+        if msg.startswith(vid + ": "):
+            return vid, None, msg[len(vid) + 2:]
+        if msg.startswith(vid + "/"):
+            sid, sep, tail = msg[len(vid) + 1:].partition(": ")
+            if sep and sid and "\n" not in sid and len(sid) <= 64:
+                return vid, sid, tail
+    return None, None, msg

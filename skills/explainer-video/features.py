@@ -6,7 +6,7 @@ import os
 import re
 import sys
 
-from env import die
+from env import die, warn
 
 # Known feature flags. One line each: what it unlocks. All are off unless listed in $NARRATE_FEATURES or passed as --features,
 # except the names in DEFAULT_ON_FEATURES, which are on unless switched off with a "-name" entry (e.g. --features=-transcripts).
@@ -15,8 +15,9 @@ FEATURES = {
     "3d": 'scripts with "mode": "3d": every scene drawn in WebGL, plus the 3D-only layers3d and surface3d types',
     "transcripts": "`explainer.py transcript`: turn a WebVTT/SRT/Zoom meeting transcript into plain `[HH:MM:SS] Speaker: text` lines. On by default: --features=-transcripts or NARRATE_FEATURES=-transcripts turns it off",
     "arabic": "setup/doctor only: the SILMA environment for Arabic narration (does not gate scripts)",
+    "mcp": "install/uninstall/doctor: register and health-check the narrate-mcp stdio server (skills/narrate-mcp). On by default: NARRATE_FEATURES=-mcp turns it off",
 }
-DEFAULT_ON_FEATURES = frozenset({"transcripts"})
+DEFAULT_ON_FEATURES = frozenset({"transcripts", "mcp"})
 RETIRED_FEATURES = frozenset({"styles"})   # always on now: still accepted (no-op) so old --features / NARRATE_FEATURES keep working, with a warning
 
 
@@ -49,7 +50,7 @@ def apply_features_arg(arg: str | None) -> None:
     names = [f for f in re.split(r"[,\s]+", arg or "") if f]
     retired = [f for f in names + feature_tokens() if _feature_name(f) in RETIRED_FEATURES]
     if retired:
-        print(f"warning: feature(s) {', '.join(sorted(set(_feature_name(f) for f in retired)))} no longer exist (always on); remove them from --features / NARRATE_FEATURES", file=sys.stderr)
+        warn(f"feature(s) {', '.join(sorted(set(_feature_name(f) for f in retired)))} no longer exist (always on); remove them from --features / NARRATE_FEATURES")
     names = [f for f in names if _feature_name(f) not in RETIRED_FEATURES]
     bad = [f for f in names if _feature_name(f) not in FEATURES]
     if bad:
@@ -58,7 +59,7 @@ def apply_features_arg(arg: str | None) -> None:
         os.environ["NARRATE_FEATURES"] = ",".join(feature_tokens() + names)
     unknown = [f for f in feature_tokens() if _feature_name(f) not in FEATURES and _feature_name(f) not in RETIRED_FEATURES]
     if unknown:
-        print(f"warning: unknown feature(s) in NARRATE_FEATURES: {', '.join(unknown)}", file=sys.stderr)
+        warn(f"unknown feature(s) in NARRATE_FEATURES: {', '.join(unknown)}")
 
 
 def cmd_features(as_json: bool, enabled: str | None = None) -> None:

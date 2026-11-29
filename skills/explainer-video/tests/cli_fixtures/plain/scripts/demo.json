@@ -1,0 +1,29 @@
+{
+ "title": "Fixture",
+ "scenes": [
+  {
+   "id": "s01",
+   "narration": "A short opening about the ZQXV protocol and the gateway.",
+   "visual": {
+    "type": "title",
+    "kicker": "Fixture",
+    "headline": "The gateway",
+    "sub": "One request"
+   }
+  },
+  {
+   "id": "s02",
+   "narration": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+   "visual": {
+    "type": "steps",
+    "heading": "Inside",
+    "active": 0,
+    "items": [
+     "One",
+     "Two",
+     "Three"
+    ]
+   }
+  }
+ ]
+}

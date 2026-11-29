@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install dependencies: the speak Python environments (uv; the Arabic one only with the arabic feature) and Remotion (npm ci).
+# Install dependencies: the speak and narrate-mcp Python environments (uv; the Arabic one only with the arabic feature) and Remotion (npm ci).
 set -u
 . "$(dirname "$0")/lib.sh"
 use_node_path
@@ -15,6 +15,13 @@ cd "$SPEAK_DIR" || exit 1
 if ! uv sync; then
   warn "uv sync failed; retrying with system TLS certificates (needed behind TLS-inspecting proxies)"
   uv sync --system-certs || { bad "uv sync failed"; exit 1; }
+fi
+
+echo "== narrate-mcp: uv sync"
+cd "$MCP_DIR" || exit 1
+if ! uv sync; then
+  warn "uv sync failed; retrying with system TLS certificates"
+  uv sync --system-certs || { bad "uv sync (narrate-mcp) failed"; exit 1; }
 fi
 
 if feature_on arabic; then
@@ -33,4 +40,4 @@ cd "$EXPLAINER_DIR" || exit 1
 npm ci || { bad "npm ci failed"; exit 1; }
 
 echo
-ok "setup done. Next: make install   (then: make doctor; optional: make install-hooks)"
+ok "setup done. Next: make install   (then make doctor; MCP=none or NARRATE_FEATURES=-mcp skips MCP)"
