@@ -17,9 +17,13 @@ Both demos were made with `/explainer-video` in the default **`cel-sky`** theme,
 | **All visuals** — 16 of the visual types | 1 min 57 s | [all-visuals-2d.mp4](docs/video/all-visuals-2d.mp4) |
 | **Architectural overview** — how `narrate-mlx` works | 1 min 09 s | [arch-overview-2d.mp4](docs/video/arch-overview-2d.mp4) |
 
-| All visuals | Architectural overview |
-|---|---|
-| https://github.com/user-attachments/assets/c5f12f52-8d4f-49ac-959d-280b1cd84318 | https://github.com/user-attachments/assets/fa569e99-928f-4610-bbea-281de6da7488 |
+**All visuals**
+
+https://github.com/user-attachments/assets/b9122636-e1ac-49bd-91d5-7bbd76b08d5a
+
+**Architectural overview**
+
+https://github.com/user-attachments/assets/cf87fdcb-8815-4d16-9ae3-844cbf694432
 
 Scripts, transcripts and rebuild steps are in [`docs/video/`](docs/video/).
 
