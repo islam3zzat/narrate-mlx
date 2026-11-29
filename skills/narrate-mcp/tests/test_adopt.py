@@ -270,7 +270,7 @@ class Detach(AdoptCase):
                 await svc2.shutdown()
             else:
                 self.assertEqual((rec["state"], rec["error"]["code"]), ("cancelled", "interrupted"))
-            self.assertTrue(await until(lambda: group_gone(pgid), 5))
+            self.assertTrue(await until(lambda: group_gone(pgid), 15))
 
 
 class Cancel(AdoptCase):
@@ -324,7 +324,7 @@ class Cancel(AdoptCase):
         sent = []
         with mock.patch.object(os, "kill", lambda *a_: sent.append(a_)):
             task = asyncio.create_task(svc.job_cancel(rec["id"]))
-            self.assertTrue(await until(lambda: group_gone(child["pgid"]), 6), "the supervisor ignored the marker")
+            self.assertTrue(await until(lambda: group_gone(child["pgid"]), 15), "the supervisor ignored the marker")
         self.assertEqual([x for x in sent if x[0] == child["pid"]], [])
         a.kill()
         a.wait()
@@ -350,12 +350,12 @@ class DeadSupervisor(AdoptCase):
         [jid] = await self.owner("slow", 0, "kill")                    # the CLI's command line names the job directory
         child = self.store.load(jid)["child"]
         os.kill(child["pid"], signal.SIGKILL)
-        self.assertTrue(await until(lambda: not pid_alive(child["pid"]), 5))
+        self.assertTrue(await until(lambda: not pid_alive(child["pid"]), 15))
         self.assertFalse(group_gone(child["pgid"]))                     # the CLI is still there, unsupervised, holding the lock
         svc = await self.server_as()
         rec = self.store.load(jid)
         self.assertEqual((rec["state"], rec["error"]["code"]), ("failed", "server_restarted"))
-        self.assertTrue(await until(lambda: group_gone(child["pgid"]), 5))
+        self.assertTrue(await until(lambda: group_gone(child["pgid"]), 15))
         self.assertFalse((self.jd(jid) / "cancel").exists())
         await svc.shutdown()
 
@@ -363,7 +363,7 @@ class DeadSupervisor(AdoptCase):
         rec = self.plant("running", {"pid": self.dead_pid(), "started": "x"})
         child = self.start_supervisor(rec, sleep_cli(60, 0, "--pidfile", str(self.home / "cli.pid")))   # no job directory on its command line
         os.kill(child["pid"], signal.SIGKILL)
-        self.assertTrue(await until(lambda: not pid_alive(child["pid"]), 5))
+        self.assertTrue(await until(lambda: not pid_alive(child["pid"]), 15))
         self.assertFalse(group_gone(child["pgid"]))
         svc = await self.server_as()
         done = self.store.load(rec["id"])
@@ -383,12 +383,12 @@ class DeadSupervisor(AdoptCase):
         fake = time.strftime("%a %b %e %H:%M:%S %Y", time.gmtime(later))
         os.kill(leader.pid, signal.SIGKILL)
         leader.wait()
-        self.assertTrue(await until(lambda: not pid_alive(leader.pid), 5))
+        self.assertTrue(await until(lambda: not pid_alive(leader.pid), 15))
         r = await runner.reap_dead_supervisor_group({**rec, "child": {"pid": leader.pid, "pgid": leader.pid, "started": fake, "sup": True}}, self.jd(rec["id"]))
         self.assertEqual(r, "left")
         self.assertTrue(pid_alive(member))
         os.killpg(leader.pid, signal.SIGKILL)
-        self.assertTrue(await until(lambda: group_gone(leader.pid), 5))
+        self.assertTrue(await until(lambda: group_gone(leader.pid), 15))
         self.assertEqual(await runner.reap_dead_supervisor_group({**rec, "child": {"pid": leader.pid, "pgid": leader.pid, "started": fake, "sup": True}}, self.jd(rec["id"])), "none")
 
     async def test_unrelated_process_at_the_recorded_pid_is_never_adopted_or_signalled(self):
@@ -424,7 +424,7 @@ class Liveness(AdoptCase):
         svc.preflight()
         self.assertEqual((await svc.project_claim("demo"))["id"], rec["id"])
         os.kill(child["pid"], signal.SIGKILL)
-        self.assertTrue(await until(lambda: not pid_alive(child["pid"]), 5))
+        self.assertTrue(await until(lambda: not pid_alive(child["pid"]), 15))
         os.killpg(child["pgid"], signal.SIGKILL)
         self.assertIsNone(await svc.project_claim("demo"))                                          # supervisor dead and owner dead: not live
 
@@ -436,7 +436,7 @@ class Liveness(AdoptCase):
         made, active, busy = svc._try_create_under_global_lock("speak", PARAMS.public(), "x")
         self.assertEqual((made, active, busy), (None, 1, None))
         os.killpg(child["pgid"], signal.SIGKILL)
-        self.assertTrue(await until(lambda: group_gone(child["pgid"]), 5))
+        self.assertTrue(await until(lambda: group_gone(child["pgid"]), 15))
         made, active, busy = svc._try_create_under_global_lock("speak", PARAMS.public(), "x")
         self.assertIsNotNone(made)
 

@@ -3,9 +3,9 @@ import unittest
 
 from mcp import Client
 
+import support  # puts the skill directory on sys.path before the skill modules
 import policy
 import runner
-import support
 from test_render_jobs import RenderCase, sc
 
 

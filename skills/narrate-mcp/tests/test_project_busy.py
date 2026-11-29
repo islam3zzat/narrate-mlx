@@ -9,16 +9,16 @@ import unittest
 
 from mcp import Client
 
+import support  # puts the skill directory on sys.path before the skill modules
 import cli
 import jobs
 import policy
 import runner
 import server
-import support
 from content import Content
 from project_tools import ProjectService
-from test_render_jobs import RenderCase, FakeExplainerModes, SKILL, sc
 from support import until
+from test_render_jobs import RenderCase, FakeExplainerModes, SKILL, sc
 
 SCRIPT = {"title": "Demo", "scenes": [{"id": "s01", "narration": "Hi.", "visual": {"type": "title", "text": "Hi"}}]}
 

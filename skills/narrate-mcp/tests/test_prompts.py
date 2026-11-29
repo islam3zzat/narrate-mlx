@@ -4,8 +4,8 @@ import unittest
 
 from mcp import Client
 
+import support  # puts the skill directory on sys.path before the skill modules
 import server
-import support
 import prompts
 from project_tools import ProjectService
 from projects import ProjectStore

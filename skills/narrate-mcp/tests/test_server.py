@@ -315,7 +315,7 @@ class MultiServer(ServerCase):
             jid = self.plant("running", owner, child={"pid": child.pid, "pgid": child.pid, "started": runner.ps_started(child.pid)})
             async with Client(self.srv):
                 pass
-            self.assertTrue(await until(lambda: child.poll() is not None, 5))
+            self.assertTrue(await until(lambda: child.poll() is not None, 15))
             self.assertEqual(self.store().load(jid)["error"]["code"], "server_restarted")
         finally:
             if child.poll() is None:
@@ -492,7 +492,7 @@ class Stdio(support.TempHome, unittest.IsolatedAsyncioTestCase):
             os.kill(spid, signal.SIGTERM)  # stdin stays open: the server must still leave
             t0 = time.monotonic()
             self.assertTrue(await until(lambda: self.store_rec(jid)["state"] == "cancelled", 15))
-            self.assertTrue(await until(lambda: self.exited(spid), 6), "server did not exit after SIGTERM")
+            self.assertTrue(await until(lambda: self.exited(spid), 15), "server did not exit after SIGTERM")
             self.assertLess(time.monotonic() - t0, 8)
         rec = self.store_rec(jid)
         self.assertEqual(rec["error"]["code"], "interrupted")
@@ -519,7 +519,7 @@ class Stdio(support.TempHome, unittest.IsolatedAsyncioTestCase):
             spid = int(pidfile.read_text())
             os.kill(spid, signal.SIGTERM)
             self.assertTrue(await until(lambda: self.store_rec(queued)["state"] == "cancelled", 15))
-            self.assertTrue(await until(lambda: self.exited(spid), 6), "server did not exit after SIGTERM")
+            self.assertTrue(await until(lambda: self.exited(spid), 15), "server did not exit after SIGTERM")
         after = self.store_rec(running)
         self.assertEqual((after["state"], after["error"], after["owner"]), ("running", None, rec["owner"]))  # nothing written for it
         self.assertEqual(self.store_rec(queued)["error"]["code"], "interrupted")

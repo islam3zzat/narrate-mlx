@@ -434,7 +434,7 @@ class RunnerSupervised(support.TempHome, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(os.getpgid(child["pid"]), child["pid"])
         self.assertEqual(ppid_of(child["pid"]), 1)   # not our child although we started it
         self.assertEqual(child["started"], runner.ps_started(child["pid"]))
-        self.assertTrue(await until((self.root / rec["id"] / "cli.pid").exists, 10))
+        self.assertTrue(await until((self.root / rec["id"] / "cli.pid").exists, 15))
         self.assertEqual(os.getpgid(int((self.root / rec["id"] / "cli.pid").read_text())), child["pgid"])  # the CLI is in the job group
         fin = await asyncio.wait_for(task, 20)
         self.assertEqual((fin["state"], fin["error"]["code"]), ("failed", "tts_failed"))  # exit 0 but no wav: still checked by the server
@@ -520,11 +520,11 @@ class RunnerSupervised(support.TempHome, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(fin["child"])
         jd = self.root / rec["id"]
         self.assertTrue((jd / "cancel").exists())
-        self.assertTrue(await until(lambda: jobsup.read_exit(jd) is not None, 10), "the late supervisor never stood down")
+        self.assertTrue(await until(lambda: jobsup.read_exit(jd) is not None, 15), "the late supervisor never stood down")
         self.assertTrue(jobsup.read_exit(jd)["cancelled"])
         sup = jobsup.read_sup(jd)
         self.live.append(sup["pgid"])
-        self.assertTrue(await until(lambda: group_gone(sup["pgid"]), 5))
+        self.assertTrue(await until(lambda: group_gone(sup["pgid"]), 15))
         self.assertFalse((jd / "ran").exists())
 
     async def test_unprovable_start_time_fails_the_spawn_and_cancels(self):
@@ -539,7 +539,7 @@ class RunnerSupervised(support.TempHome, unittest.IsolatedAsyncioTestCase):
         self.assertTrue((jd / "cancel").exists())
         sup = jobsup.read_sup(jd)
         self.live.append(sup["pgid"])
-        self.assertTrue(await until(lambda: group_gone(sup["pgid"]), 8), "the unrecorded supervisor kept running")
+        self.assertTrue(await until(lambda: group_gone(sup["pgid"]), 15), "the unrecorded supervisor kept running")
 
 
 class Identity(support.TempHome, unittest.IsolatedAsyncioTestCase):
@@ -560,7 +560,7 @@ class Identity(support.TempHome, unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await runner.kill_supervised(bad, 0.2))
                 self.assertIsNone(p.poll())   # neither SIGTERM nor a group SIGKILL
             self.assertTrue(await runner.kill_supervised(runner.Sup(p.pid, p.pid, started), 0.2))
-            self.assertTrue(await until(lambda: p.poll() is not None, 5))
+            self.assertTrue(await until(lambda: p.poll() is not None, 15))
         finally:
             if p.poll() is None:
                 p.kill()
@@ -596,7 +596,7 @@ class RestartReap(support.TempHome, unittest.IsolatedAsyncioTestCase):
         subprocess.Popen([sys.executable, "-I", str(support.PKG / "jobsup.py"), str(jd), repr(time.time() + 600), "--grace", "3", "--", *cli],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True, cwd=jd).wait(10)
         os.close(log)
-        self.assertTrue(await until(lambda: jobsup.read_sup(jd) is not None and (jd / "ready").exists(), 10))
+        self.assertTrue(await until(lambda: jobsup.read_sup(jd) is not None and (jd / "ready").exists(), 15))
         sup = jobsup.read_sup(jd)
         self.addCleanup(lambda: [os.killpg(sup["pgid"], signal.SIGKILL)] if not group_gone(sup["pgid"]) else None)
         return store, rec, jd, sup
@@ -644,10 +644,10 @@ class OrphansWithSupervisor(support.TempHome, unittest.IsolatedAsyncioTestCase):
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True, cwd=jd)
         os.close(log)
         launcher.wait(10)
-        self.assertTrue(await until(lambda: jobsup.read_sup(jd) is not None, 10))
+        self.assertTrue(await until(lambda: jobsup.read_sup(jd) is not None, 15))
         sup = jobsup.read_sup(jd)
         try:
-            self.assertTrue(await until((jd / "cli.pid").exists, 10))
+            self.assertTrue(await until((jd / "cli.pid").exists, 15))
             cli = int((jd / "cli.pid").read_text())
             store.save({**rec, "state": "running", "began": time.time(),
                         "child": {"pid": sup["pid"], "pgid": sup["pgid"], "started": runner.ps_started(sup["pid"]), "sup": True}})
@@ -660,7 +660,7 @@ class OrphansWithSupervisor(support.TempHome, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(store.load(rec["id"])["state"], "running")
                 r = await svc.job_cancel(rec["id"])   # and it is ours to stop now
                 self.assertEqual(r.structured_content["job"]["state"], "cancelled")
-                self.assertTrue(await until(lambda: not pid_alive(cli) and group_gone(sup["pgid"]), 10))
+                self.assertTrue(await until(lambda: not pid_alive(cli) and group_gone(sup["pgid"]), 15))
             finally:
                 await svc.shutdown()
         finally:

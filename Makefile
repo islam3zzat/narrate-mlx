@@ -73,7 +73,7 @@ test-unit:
 	cd $(EV) && node_modules/.bin/tsc -p tsconfig.tests.json --noEmit
 	cd $(EV) && node_modules/.bin/tsx src/cli.ts check-generated
 	cd skills/speak && uv run --no-sync --project . python -m unittest discover -s . -p 'test_*.py'
-	cd skills/narrate-mcp && uv run --no-sync --project . python -m unittest discover -s tests -p 'test_*.py'
+	cd skills/narrate-mcp && uv run --no-sync --project . python ../../scripts/run_pytests.py --classes tests
 	cd $(EV) && python3 ../../scripts/run_pytests.py
 	cd $(EV) && node_modules/.bin/tsx --test tests/vectors/*.test.ts
 

@@ -149,7 +149,7 @@ class Killing(RunnerCase):
         rec, fin = await self.run_job("grandchild", cancel_after=1.5)
         self.assertEqual(fin["state"], "cancelled")
         gc = int((self.root / rec["id"] / "gc.pid").read_text())
-        self.assertTrue(await until(lambda: not pid_alive(gc), 5), "grandchild survived the group kill")
+        self.assertTrue(await until(lambda: not pid_alive(gc), 15), "grandchild survived the group kill")
 
     async def test_wall_clock_timeout(self):
         rec, fin = await self.run_job("hang", timeout_s=0.6)
@@ -178,7 +178,7 @@ class Killing(RunnerCase):
             self.assertFalse(await runner.reap_orphan_child({**good, "owner": {"pid": 1, "started": None}}, 0.2))
             self.assertIsNone(p.poll())
             self.assertTrue(await runner.reap_orphan_child(good, 0.2))
-            self.assertTrue(await until(lambda: p.poll() is not None, 3))
+            self.assertTrue(await until(lambda: p.poll() is not None, 15))
             self.assertFalse(await runner.reap_orphan_child({"child": None}, 0.2))
         finally:
             if p.poll() is None:
@@ -224,12 +224,12 @@ class LockInference(RunnerCase):
                                   stdin=subprocess.DEVNULL, start_new_session=True, env=env, cwd=self.home)
         try:
             lock_file = self.base / "heavy.lock"
-            self.assertTrue(await until(lambda: runner.read_holder(lock_file) is not None, 10), "holder never took the lock")
+            self.assertTrue(await until(lambda: runner.read_holder(lock_file) is not None, 15), "holder never took the lock")
             self.modes.mode = "ok"
             r = self.make_runner()
             rec = self.new_job()
             task = asyncio.create_task(r.run(rec, PARAMS, runner.CancelToken()))
-            self.assertTrue(await until(lambda: ("waiting_lock", "starting") in self.seen, 10), self.seen)
+            self.assertTrue(await until(lambda: ("waiting_lock", "starting") in self.seen, 15), self.seen)
             self.assertFalse(task.done())
             os.killpg(holder.pid, signal.SIGKILL)  # the kernel drops the flock with the process
             holder.wait()

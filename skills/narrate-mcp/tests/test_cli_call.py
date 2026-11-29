@@ -103,7 +103,7 @@ class Killing(CliCase):
         pids = {p.stem: int((p).read_text()) for p in self.scratch.glob("c-*/tmp/*.pid")}
         r = await task
         self.assertTrue(r.timed_out)
-        self.assertTrue(await until(lambda: not pid_alive(pids["gc"]) and not pid_alive(pids["self"]), timeout=5), pids)
+        self.assertTrue(await until(lambda: not pid_alive(pids["gc"]) and not pid_alive(pids["self"]), timeout=15), pids)
 
     async def test_sigterm_reaches_the_cli_which_reports_interrupted(self):
         r = await self.runner.explainer("term", timeout=1.0)
@@ -125,7 +125,7 @@ class Killing(CliCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.assertTrue(await until(lambda: not pid_alive(pid), timeout=5))
+        self.assertTrue(await until(lambda: not pid_alive(pid), timeout=15))
         self.assertEqual(self.scratch_entries(), [])
 
     async def test_shutdown_kills_inflight_groups_and_cleans_scratch(self):

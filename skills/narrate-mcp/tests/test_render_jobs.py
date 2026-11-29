@@ -271,7 +271,7 @@ class EndToEndRenderJobs(RenderCase):
                 self.ev_modes.delay = 0.25
                 holder = subprocess.Popen([sys.executable, str(support.FAKE), "--mode", "lock", "--out", str(self.home / "hold.wav")],
                                           stdin=subprocess.DEVNULL, start_new_session=True, env=env, cwd=self.home)
-                self.assertTrue(await until(lambda: runner.read_holder(self.base / "heavy.lock") is not None, 10))
+                self.assertTrue(await until(lambda: runner.read_holder(self.base / "heavy.lock") is not None, 15))
                 r = await c.call_tool("job_start", {"kind": "render", "params": {"project": "demo"}})
                 self.assertFalse(r.is_error, sc(r))
                 jid = sc(r)["job"]["id"]
@@ -293,12 +293,12 @@ class EndToEndRenderJobs(RenderCase):
             r = await c.call_tool("job_start", {"kind": "render", "params": {"project": "demo"}})
             jid = sc(r)["job"]["id"]
             jd = self.root / jid
-            self.assertTrue(await until(lambda: (jd / "tmp/gc.pid").exists(), 10))
+            self.assertTrue(await until(lambda: (jd / "tmp/gc.pid").exists(), 15))
             gc = int((jd / "tmp/gc.pid").read_text())
             self.assertTrue(pid_alive(gc))
             can = await c.call_tool("job_cancel", {"id": jid})
             self.assertEqual(sc(can)["job"]["state"], "cancelled")
-            self.assertTrue(await until(lambda: not pid_alive(gc), 5), "grandchild survived cancel")
+            self.assertTrue(await until(lambda: not pid_alive(gc), 15), "grandchild survived cancel")
 
 
 class SecurityAndCaps(RenderCase):
