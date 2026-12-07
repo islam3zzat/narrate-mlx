@@ -12,8 +12,11 @@ import {rtlText, useRtl} from '../../rtl';
 
 const HEAD_H = 76;
 const HEAD_W = 280;
+const LABEL_H = 36;
+/** Space between the arrow's centre line and the bottom of its label chip: clears the 11 px arrowhead half-height. */
+const LABEL_GAP = 13;
 
-/** One message: arrow, label chip (centred on the arrow, like graph labels) and travelling dots. */
+/** One message: arrow, label chip (above the arrow, so a long label never hides the line or its dots) and travelling dots. A self-call's chip sits beside its loop. */
 const Message: React.FC<{m: SequenceVisualInput['messages'][number]; x1: number; x2: number; y: number; at: number; phase: number; animate: boolean; flip: boolean; dim: number}> = ({m, x1, x2, y, at, phase, animate, flip, dim}) => {
   const frame = useCurrentFrame();
   const rtl = useRtl();
@@ -40,7 +43,7 @@ const Message: React.FC<{m: SequenceVisualInput['messages'][number]; x1: number;
       <path d={d} fill="none" stroke={C.ink} strokeWidth={BORDER} style={draw.style} />
       <polygon points={`${tipX},${tipY} ${tipX - tipDir * 22},${tipY - 11} ${tipX - tipDir * 22},${tipY + 11}`} fill={C.ink} opacity={tipOp} />
       {animate && p >= 1 && <Dots d={d} frame={frame} at={at} color={dotFill(m.tone, C)} phase={phase} opacity={1} count={2} />}
-      <foreignObject x={self ? (side > 0 ? cx : cx - 800) : cx - 400} y={y - 18} width={800} height={36} style={{overflow: 'visible', opacity: p}}>
+      <foreignObject x={self ? (side > 0 ? cx : cx - 800) : cx - 400} y={self ? y - LABEL_H / 2 : y - LABEL_GAP - LABEL_H} width={800} height={LABEL_H} style={{overflow: 'visible', opacity: p}}>
         <div style={{display: 'flex', justifyContent: self ? (side > 0 ? 'flex-start' : 'flex-end') : 'center', ...(rtl ? {direction: 'ltr'} : {})}}>
           <span style={{background: fill, color: onAccent(fill), border: `3px solid ${C.ink}`, ...(isAnime ? {borderRadius: 6} : {}), padding: '0 12px', fontFamily: MONO, fontSize: 24, fontWeight: 700, lineHeight: rtl ? '36px' : '30px', whiteSpace: 'nowrap', ...rtlText(rtl)}}>{m.label}</span>
         </div>
