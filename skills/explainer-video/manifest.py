@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -117,6 +118,12 @@ def sha256_file(path: Path) -> tuple[str, int]:
     return h.hexdigest(), size
 
 
+def _git_env() -> dict:
+    """Without GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE...: inside a git hook they point at the hook's repo and would
+    override `-C <dir>`."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def git_source(repo_dir: Path) -> dict:
     """Return {"commit": 40-hex|None, "dirty": bool|None} for the checkout containing `repo_dir`; `dirty` looks only at
     changes under `repo_dir` (so unrelated files elsewhere in the repo do not count). No git -> both None."""
@@ -126,6 +133,7 @@ def git_source(repo_dir: Path) -> dict:
             capture_output=True,
             text=True,
             timeout=5,
+            env=_git_env(),
         )
         if head.returncode != 0:
             return {"commit": None, "dirty": None}
@@ -137,6 +145,7 @@ def git_source(repo_dir: Path) -> dict:
             capture_output=True,
             text=True,
             timeout=5,
+            env=_git_env(),
         )
         if status.returncode != 0:
             return {"commit": None, "dirty": None}

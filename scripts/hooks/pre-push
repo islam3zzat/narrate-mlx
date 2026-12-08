@@ -4,5 +4,11 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd -P)/lib.sh"
 use_node_path
 
-cd "$ROOT"
+# Test the checkout being pushed (a linked worktree may run the main checkout's
+# hook when core.hooksPath is absolute), and drop the repo-local GIT_* vars git
+# exports to hooks (GIT_DIR, GIT_INDEX_FILE, ...) so tests that run `git -C <dir>`
+# resolve <dir>, not this repository.
+top="$(git rev-parse --show-toplevel)"
+unset $(git rev-parse --local-env-vars)
+cd "$top"
 make test-unit && python3 scripts/golden_gate.py --dry-run

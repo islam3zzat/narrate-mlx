@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {computeFrameSchedule, sceneActiveIntervals} from '../../src/frame-schedule';
+import {computeFrameSchedule, sceneActiveIntervals, sceneLayout} from '../../src/frame-schedule';
+import constants from '../../src/constants.json';
 import type {Scene, VideoData} from '../../src/types';
 
 // 1. Purity check: frame-schedule.ts must not import react or remotion.
@@ -121,3 +122,23 @@ for (const [name, maxFrac] of [
 }
 
 console.log('frame-schedule vector tests ok');
+
+// 6. Scene starts: the layout every consumer (manifest, dedup windows) shares. Chapter cards overlap their neighbours by
+// `transitionFrames` on each side (once for the first scene); `continues` scenes never get a card.
+{
+  const T = constants.transitionFrames;
+  const C = constants.chapterFrames;
+  const scenes = [
+    makeScene('a', {type: 'title', kicker: 'K', headline: 'H', sub: 'S'}, {frames: 100}),
+    makeScene('b', {type: 'title', kicker: 'K', headline: 'H', sub: 'S'}, {frames: 80, chapter: 'Two'}),
+    makeScene('c', {type: 'title', kicker: 'K', headline: 'H', sub: 'S'}, {frames: 60, continues: true}),
+  ];
+  const lay = sceneLayout({id: 'v', title: 'V', fps: 30, totalFrames: 1, scenes} as VideoData);
+  assert.deepEqual(lay.starts.map((x) => x.start), [0, 100 + C - 2 * T, 100 + C - 2 * T + 80]);
+  assert.equal(lay.end, 100 + C - 2 * T + 80 + 60);
+  const first = sceneLayout({id: 'v', title: 'V', fps: 30, totalFrames: 1, scenes: [{...scenes[1]}, scenes[0]]} as VideoData);
+  assert.deepEqual(first.starts.map((x) => x.start), [C - T, C - T + 80], 'a chapter on the first scene overlaps only once');
+  const sched = computeFrameSchedule({id: 'v', title: 'V', fps: 30, totalFrames: lay.end, scenes} as VideoData);
+  assert.deepEqual(sched.sceneStarts, [{id: 'a', startFrame: 0}, {id: 'b', startFrame: lay.starts[1].start}, {id: 'c', startFrame: lay.starts[2].start}]);
+  assert.equal(sched.layoutFrames, lay.end);
+}

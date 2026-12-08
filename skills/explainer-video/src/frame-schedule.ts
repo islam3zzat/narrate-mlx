@@ -7,7 +7,37 @@ import type {Scene, VideoData} from './types';
 import {resolveLayout} from './whiteboard/eligible';
 
 export type FrameRun = {frame: number; count: number};
-export type FrameSchedule = {totalFrames: number; uniqueFrames: number; runs: FrameRun[]};
+export type SceneStart = {id: string; startFrame: number};
+export type FrameSchedule = {
+  totalFrames: number;
+  uniqueFrames: number;
+  runs: FrameRun[];
+  /** Absolute first frame of each scene (after chapter cards and transitions), same arithmetic as the dedup windows below. */
+  sceneStarts: SceneStart[];
+  /** Frame after the last scene by that arithmetic; equals `totalFrames` for data written by `audio`. */
+  layoutFrames: number;
+};
+
+/**
+ * Where each scene starts on the video timeline. A chapter scene (not `continues`) is preceded by a chapter card of
+ * `chapterFrames` that overlaps its neighbours by `transitionFrames` on each side (once for the first scene). Mirrors
+ * Python's env.scene_starts, which test_manifest_contract.py compares against this output.
+ */
+export const sceneLayout = (video: VideoData): {starts: {id: string; start: number; cardStart?: number}[]; end: number} => {
+  const hasChapters = video.scenes.some((s) => s.chapter && !s.continues);
+  let pos = 0;
+  const starts = video.scenes.map((sc, i) => {
+    let cardStart: number | undefined;
+    if (hasChapters && sc.chapter && !sc.continues) {
+      cardStart = pos - (i > 0 ? constants.transitionFrames : 0);
+      pos += constants.chapterFrames - (i > 0 ? 2 * constants.transitionFrames : constants.transitionFrames);
+    }
+    const start = pos;
+    pos += sc.frames;
+    return {id: sc.id, start, cardStart};
+  });
+  return {starts, end: pos};
+};
 
 const slotAt = (i: number, n: number, lead: number, audioFrames: number, reveal?: number[]): number =>
   reveal && reveal[Math.floor(i)] !== undefined
@@ -134,13 +164,16 @@ export const sceneActiveIntervals = (
 /** Compute run-length schedule of unique frames to render in Chromium. */
 export const computeFrameSchedule = (video: VideoData): FrameSchedule => {
   const total = Math.max(0, Math.floor(video.totalFrames));
-  if (total === 0) return {totalFrames: 0, uniqueFrames: 0, runs: []};
+  const layout = sceneLayout(video);
+  const sceneStarts = layout.starts.map(({id, start}) => ({id, startFrame: start}));
+  const layoutFrames = layout.end;
+  if (total === 0) return {totalFrames: 0, uniqueFrames: 0, runs: [], sceneStarts, layoutFrames};
 
   // Explicit whiteboard layout draws strokes on arbitrary frames; their timing comes from browser text measurement, so
   // this pure schedule cannot prove any frame static: no dedup. Default (`slides`) deduplicates static holds.
   if (resolveLayout(video, video.layout) === 'whiteboard') {
     const runs: FrameRun[] = Array.from({length: total}, (_, frame) => ({frame, count: 1}));
-    return {totalFrames: total, uniqueFrames: total, runs};
+    return {totalFrames: total, uniqueFrames: total, runs, sceneStarts, layoutFrames};
   }
 
   const dirty = new Uint8Array(total);
@@ -151,16 +184,9 @@ export const computeFrameSchedule = (video: VideoData): FrameSchedule => {
     for (let f = lo; f <= hi; f++) dirty[f] = 1;
   };
 
-  let pos = 0;
-  const hasChapters = video.scenes.some((s) => s.chapter && !s.continues);
   video.scenes.forEach((sc, i) => {
-    const chapter = hasChapters && sc.chapter && !sc.continues ? sc.chapter : undefined;
-    if (chapter) {
-      const pre = i > 0 ? constants.transitionFrames : 0;
-      const chStart = pos - pre;
-      pos += constants.chapterFrames - (i > 0 ? 2 * constants.transitionFrames : constants.transitionFrames);
-      markRange(chStart, pos + constants.transitionFrames);
-    }
+    const {start: pos, cardStart} = layout.starts[i];
+    if (cardStart !== undefined) markRange(cardStart, pos + constants.transitionFrames);
     const res = sceneActiveIntervals(sc, !!sc.continues, !!video.scenes[i + 1]?.continues);
     if (res === 'continuous') {
       markRange(pos, pos + sc.frames - 1);
@@ -171,7 +197,6 @@ export const computeFrameSchedule = (video: VideoData): FrameSchedule => {
         if (lo <= hi) markRange(pos + lo, pos + hi);
       }
     }
-    pos += sc.frames;
   });
 
   const runs: FrameRun[] = [];
@@ -182,5 +207,5 @@ export const computeFrameSchedule = (video: VideoData): FrameSchedule => {
       runs[runs.length - 1].count += 1;
     }
   }
-  return {totalFrames: total, uniqueFrames: runs.length, runs};
+  return {totalFrames: total, uniqueFrames: runs.length, runs, sceneStarts, layoutFrames};
 };

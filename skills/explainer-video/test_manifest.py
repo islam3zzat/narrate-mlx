@@ -292,6 +292,15 @@ class SpeakAndVisualsTests(unittest.TestCase):
             nested = {"scenes": [{"visual": {"type": "split", "parts": [{"type": "beta"}]}}]}
             self.assertEqual(manifest.user_visuals_used(nested, stage)["slugs"], ["beta"])
 
+class GitEnvTest(unittest.TestCase):
+    def test_git_source_ignores_hook_environment(self):
+        """Inside a git hook GIT_DIR points at the hook's repo; it must not override the directory asked about."""
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"GIT_DIR": str(Path(__file__).resolve().parents[2] / ".git")}):
+            self.assertEqual(manifest.git_source(Path(td)), {"commit": None, "dirty": None})
+
+
 class WordFrameRoundingTest(unittest.TestCase):
     def test_frames_are_not_derived_from_rounded_seconds(self):
         data = {"id": "d", "fps": 30, "totalFrames": 90, "scenes": [{"id": "s", "frames": 90, "leadFrames": 11, "durationSec": 2.0,
