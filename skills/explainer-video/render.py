@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import events
+import visual_host
 
 from env import (
     FPS,
@@ -25,6 +26,7 @@ from env import (
     die,
     ensure_deps,
     find_ffmpeg,
+    find_speak,
     env_timeout,
     inside,
     load_scripts,
@@ -35,8 +37,10 @@ from env import (
     warn,
 )
 from features import feature_errors
+from manifest import build_manifest, ffprobe_duration, git_source, sha256_file, speak_source, user_visuals_used, write_manifest
 from mermaid_host import check_mermaid
 from figures_host import stage_figures
+from pronounce import pronunciation_table
 from validation import validate_all
 
 
@@ -234,9 +238,13 @@ def compute_run_chunks(runs: list[dict], num_browsers: int) -> list[list[dict]]:
     return [runs[a:b + 1] for a, b in compute_chunks(len(runs), num_browsers)]
 
 
+def dedup_enabled() -> bool:
+    return os.environ.get("EXPLAINER_DEDUP", "1").strip().lower() not in ("0", "false", "no")
+
+
 def schedule_for(data: dict) -> dict | None:
     """Return deduplicated frame schedule for eligible videos, or None to render every frame."""
-    if os.environ.get("EXPLAINER_DEDUP", "1").strip().lower() in ("0", "false", "no"):
+    if not dedup_enabled():
         return None
     sched = json.loads(run_cli(["schedule"], json.dumps(data)))
     if not isinstance(sched, dict) or int(sched.get("uniqueFrames", 0)) >= int(sched.get("totalFrames", 0)):
@@ -395,6 +403,25 @@ def render_videos_worker(
         die(f"render-worker failed:\n{err}", code="render_failed")
 
 
+def write_render_manifest(workdir: Path, vid: str, data: dict, out: Path, draft: bool, scale: float, preset: str,
+                          shared: dict, unique_frames: int | None) -> None:
+    """Write <out>.manifest.json (manifest.py). Additive: a failure warns and leaves the finished MP4 alone, so a
+    consumer must treat a missing manifest as "not validated"."""
+    path = out.with_suffix(".manifest.json")
+    try:
+        sha, size = sha256_file(out)
+        mp4 = {"file": out.name, "sha256": sha, "bytes": size, "durationSec": ffprobe_duration(out)}
+        write_manifest(path, build_manifest(
+            data, mp4=mp4, draft=draft, scale=scale, preset=preset, **shared,
+            dedup={"enabled": dedup_enabled(), "uniqueFrames": unique_frames},
+            user_visuals=user_visuals_used(data, visual_host.LOCAL_STAGE)))
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError, TypeError) as e:
+        warn(f"{vid}: manifest not written: {e}")
+        return
+    events.artifact("json", path, workdir)
+    print(f"[manifest] {vid} -> {path}", flush=True)
+
+
 def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
     scripts = load_scripts(workdir, ids)
     ferrs = [e for vid, sc in scripts for e in feature_errors(vid, sc)]
@@ -420,7 +447,7 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
     chunk_root = Path(tempfile.mkdtemp(prefix=".render-chunks-", dir=out_dir))
     try:
         worker_videos: list[dict] = []
-        jobs: list[tuple[str, Path, list[Path], list[tuple[Path, int]], int, int]] = []
+        jobs: list[tuple[str, dict, Path, list[Path], list[tuple[Path, int]], int, int, int | None]] = []
         for vid, script in scripts:
             read_data(workdir, vid)          # a clear "run audio first" instead of a traceback
             sync_svgs(workdir, vid, diagrams)
@@ -460,14 +487,19 @@ def cmd_render(workdir: Path, ids: list[str], draft: bool = False) -> None:
                 "x264Preset": preset,
                 "chunks": chunks_cfg,
             })
-            jobs.append((vid, out_dir / f"{vid}.mp4", chunk_paths, tracks, total_frames, fps))
+            jobs.append((vid, data, out_dir / f"{vid}.mp4", chunk_paths, tracks, total_frames, fps,
+                         int(sched["uniqueFrames"]) if sched is not None else None))
 
         render_videos_worker(workdir, worker_videos, quiet=False)
-        for vid, out, chunk_paths, tracks, total_frames, fps in jobs:
+        shared = {"pronounce_table": pronunciation_table(workdir), "source": git_source(SKILL),
+                  "speak": speak_source(find_speak())}
+        for vid, data, out, chunk_paths, tracks, total_frames, fps, unique in jobs:
             print(f"[mux] {vid} -> {out}", flush=True)
             events.stage("mux", vid)
+            out.with_suffix(".manifest.json").unlink(missing_ok=True)   # never leave a manifest that describes an older MP4
             mux_chunks(chunk_paths, tracks, total_frames, fps, out)
             events.artifact("mp4", out, workdir)
+            write_render_manifest(workdir, vid, data, out, draft, scale, preset, shared, unique)
             print(f"[render] {vid} -> {out}", flush=True)
         print("[done] videos are in", out_dir)
     finally:

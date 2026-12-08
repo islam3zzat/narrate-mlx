@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://narrate-mlx.invalid/schema/manifest.schema.json",
+  "title": "explainer-video render manifest (v1)",
+  "description": "Written next to each rendered MP4 as out/<id>.manifest.json by `explainer.py render`/`all`, after the mux step. Absent or unparsable means the render is not validated; a render never leaves a manifest from an older MP4. All frame numbers are TIMELINE frames at `fps` (30): a --draft render is smaller (render.scale 2/3) but has the same frame count. Scene starts come from env.scene_starts on the exact data JSON that was rendered (chapter cards and transitions included). Word times are derived from that JSON's scene-local `words` as abs = (startFrame + leadFrames)/fps + t, so there is no second timing path.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "videoId",
+    "language",
+    "fps",
+    "totalFrames",
+    "mp4",
+    "render",
+    "timeline",
+    "models",
+    "pronunciations",
+    "source",
+    "speak",
+    "userVisuals",
+    "scenes"
+  ],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Schema version. Additive fields keep 1; a breaking change bumps it."
+    },
+    "videoId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "language": {
+      "enum": [
+        "en",
+        "ar"
+      ]
+    },
+    "fps": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "totalFrames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "mp4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "sha256",
+        "bytes",
+        "durationSec"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Basename of the MP4 next to this manifest."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "durationSec": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ffprobe format duration, rounded to 3 decimals."
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "draft",
+        "scale",
+        "x264Preset",
+        "dedup"
+      ],
+      "properties": {
+        "draft": {
+          "type": "boolean"
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Output size relative to the composition: 1.0, or 2/3 for --draft. Does not change any frame number below."
+        },
+        "x264Preset": {
+          "type": "string",
+          "description": "The EFFECTIVE preset: ultrafast for --draft, else EXPLAINER_X264_PRESET (default veryfast)."
+        },
+        "dedup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "uniqueFrames"
+          ],
+          "description": "EXPLAINER_DEDUP. By design speed-only: static frames are rendered once and their JPEG written repeatedly, so decoded pixels should be identical to a full render. No test compares the two end to end, and the chunk split (browser count, which depends on the machine) can change the encoded bytes, so do not treat mp4.sha256 as comparable across machines or settings.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Effective EXPLAINER_DEDUP setting."
+            },
+            "uniqueFrames": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Frames actually rendered when dedup applied to this video; null when it did not (disabled, whiteboard layout, or nothing to skip)."
+            }
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fps",
+        "leadSec",
+        "tailSec",
+        "chapterFrames",
+        "transitionFrames"
+      ],
+      "description": "The constants (src/constants.json) this render's layout was computed with.",
+      "properties": {
+        "fps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "leadSec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tailSec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "chapterFrames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "transitionFrames": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tts",
+        "align"
+      ],
+      "description": "Model ids the pipeline uses for this language (constants of this commit). Not recorded per scene: whether a scene's word times were approximate is not stored in the data JSON, so it is not reported in v1.",
+      "properties": {
+        "tts": {
+          "type": "string"
+        },
+        "align": {
+          "type": "string"
+        }
+      }
+    },
+    "pronunciations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "entries"
+      ],
+      "description": "sha256 over the effective merged pronunciation table (built-in + global + project pronounce.json, plurals derived) loaded at RENDER time, as canonical JSON (sorted keys, compact separators, ASCII). It covers every entry, not only those matched in this script (a per-script variant may come in v2). If the pronunciation files changed after the audio stage, the hash can differ from what the audio used.",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "entries": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "dirty"
+      ],
+      "description": "narrate-mlx checkout that rendered this. null when git is unavailable (for example a copied skills/ tree).",
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when the working tree had uncommitted changes."
+        }
+      }
+    },
+    "speak": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dir",
+        "commit",
+        "dirty",
+        "contentSha256"
+      ],
+      "description": "The speak skill the narration was synthesised from (EXPLAINER_TTS_DIR, else the sibling skills/speak), as resolved at render time. Audio is made at the audio stage, so this records what is checked out now, not necessarily what produced the cached WAVs.",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Absolute resolved directory."
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "HEAD of the git checkout containing dir, else null."
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Uncommitted changes under dir (untracked included)."
+        },
+        "contentSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Only when commit is null: sha256 over relpath+sha256 lines of dir's .py/.json/.toml/.lock files (no .venv, __pycache__ or hidden)."
+        }
+      }
+    },
+    "userVisuals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "slugs"
+      ],
+      "description": "User-local visuals (~/.config/explainer-video/visuals, mirrored to src/visuals-local) that this video's scenes actually reference, not the whole directory. None used: sha256 null, slugs [].",
+      "properties": {
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 over, per used slug sorted, a tree hash of its mirrored files (relpath+sha256)."
+        },
+        "slugs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Sorted slugs hashed."
+        }
+      }
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "startFrame",
+          "endFrame",
+          "frames",
+          "leadFrames",
+          "durationSec",
+          "words"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "startFrame": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Absolute timeline frame of the scene's first frame."
+          },
+          "endFrame": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "EXCLUSIVE: startFrame + frames. Chapter cards sit between scenes, so a scene's startFrame can be later than the previous endFrame."
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "leadFrames": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Silence before the narration starts, inside the scene."
+          },
+          "durationSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Narration audio length."
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "text",
+                "startSec",
+                "endSec",
+                "startFrame",
+                "endFrame"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "startSec": {
+                  "type": "number",
+                  "description": "Absolute seconds on the video timeline (4 decimals)."
+                },
+                "endSec": {
+                  "type": "number"
+                },
+                "startFrame": {
+                  "type": "number",
+                  "description": "startSec * fps, fractional (3 decimals), not rounded to a frame."
+                },
+                "endFrame": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

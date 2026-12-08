@@ -387,7 +387,7 @@ class RenderEventsTests(EventsBase):
             (wd / "scripts").mkdir()
             (wd / "scripts/v1.json").write_text(json.dumps({"title": "t", "scenes": []}), encoding="utf-8")
             (wd / "public/data").mkdir(parents=True)
-            data = {"fps": 30, "totalFrames": 30, "scenes": [{"id": "s01", "frames": 30, "leadFrames": 0, "visual": {"type": "title"}}]}
+            data = {"id": "v1", "fps": 30, "totalFrames": 30, "scenes": [{"id": "s01", "frames": 30, "leadFrames": 0, "durationSec": 1.0, "visual": {"type": "title"}}]}
             (wd / "public/data/v1.json").write_text(json.dumps(data), encoding="utf-8")
 
             def fake_mux(chunks, tracks, total, fps, out):
@@ -404,6 +404,7 @@ class RenderEventsTests(EventsBase):
                     mock.patch("render.schedule_for", return_value=None),
                     mock.patch("render.render_videos_worker") as worker,
                     mock.patch("render.mux_chunks", side_effect=fake_mux),
+                    mock.patch("render.ffprobe_duration", return_value=1.0),
                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err),
                 ):
                     render.cmd_render(wd, ["v1"], draft=True)
@@ -418,6 +419,7 @@ class RenderEventsTests(EventsBase):
             self.assertEqual(self.sink.evs, [
                 {"v": 1, "ev": "stage", "name": "mux", "vid": "v1"},
                 {"v": 1, "ev": "artifact", "kind": "mp4", "path": str(wd / "out/v1.mp4")},
+                {"v": 1, "ev": "artifact", "kind": "json", "path": str(wd / "out/v1.manifest.json")},
             ])   # the render stage and its progress come from the Node worker
 
 
