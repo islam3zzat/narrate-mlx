@@ -4,6 +4,7 @@ import {useTheme} from './theme';
 import type {MermaidRendered, Visual} from './types';
 import type {FocusEvent} from './focus';
 import {stripTashkeel, useRtl} from './rtl';
+import {sentences as splitSentences} from './lint-narration';
 import {viewsOf} from './visuals/views';
 import {box} from './kit2d';
 
@@ -13,7 +14,8 @@ export const Captions: React.FC<{text: string; frame: number; lead: number; audi
     for (const s of aligned) if (frame >= lead + Math.round(s.start * constants.fps)) cur = s.text;
     return <CaptionBox text={cur} />;
   }
-  const sentences = text.match(/[^.!?\u061F]+[.!?\u061F]+(\s|$)|[^.!?\u061F]+$/g)?.map((s) => s.trim()) ?? [text];
+  const sents = splitSentences(text);
+  const sentences = sents.length ? sents : [text];
   const total = sentences.reduce((a, s) => a + s.length, 0);
   let acc = 0;
   let current = sentences[0];

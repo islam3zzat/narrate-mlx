@@ -2,6 +2,7 @@
 // Identifies contiguous static holds so the browser renders every unique frame once at FPS = 30
 // and FFmpeg repeats identical JPEG bytes for provably unchanged frames.
 import constants from './constants.json';
+import {sentences as splitSentences} from './lint-narration';
 import {stepActiveIntervals} from './sdk/algo-math';
 import type {Scene, VideoData} from './types';
 import {resolveLayout} from './whiteboard/eligible';
@@ -48,10 +49,8 @@ const captionChangeFrames = (scene: Scene, audioFrames: number): number[] => {
   if (scene.sentences?.length) {
     return [0, ...scene.sentences.map((s) => scene.leadFrames + Math.round(s.start * constants.fps))];
   }
-  const sentences =
-    scene.narration
-      .match(/[^.!?\u061F]+[.!?\u061F]+(\s|$)|[^.!?\u061F]+$/g)
-      ?.map((s) => s.trim()) ?? [scene.narration];
+  const sents = splitSentences(scene.narration);
+  const sentences = sents.length ? sents : [scene.narration];
   const total = sentences.reduce((a, s) => a + s.length, 0) || 1;
   const out: number[] = [];
   let acc = 0;

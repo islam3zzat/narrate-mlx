@@ -38,7 +38,7 @@ const NUMBER_WORDS = new Set([
 /** Sentences of a narration, as written. "e.g." and friends do not end one; "3.5" and "14:02" are not split. */
 export const sentences = (narration: string): string[] => {
   const t = narration.replace(/\b(e\.g|i\.e|vs|etc|approx|Dr|Mr|Mrs|Ms)\./gi, (m) => m.replace(/\./g, '\u0000'));
-  return (t.match(/.+?(?:[.!?]+(?=\s|$)|$)/gs) ?? []).map((s) => s.replace(/\u0000/g, '.').trim()).filter(Boolean);
+  return (t.match(/.+?(?:[.!?\u061F]+["')\u201D\u2019]*(?=\s|$)|$)/gs) ?? []).map((s) => s.replace(/\u0000/g, '.').trim()).filter(Boolean);
 };
 
 const clean = (w: string) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');

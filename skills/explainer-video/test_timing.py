@@ -49,6 +49,24 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(len(s), 3); self.assertEqual(s[0]["start"], 0)
         self.assertEqual(s[1]["start"], it[len(SPOKEN.split(". ")[0].split()) ]["start"])
 
+    def test_split_sentences_keeps_dotted_numbers_urls_and_abbreviations(self):
+        self.assertEqual(
+            T.split_sentences("Both rules come from the OAuth 2.1 lesson. Next comes discovery."),
+            ["Both rules come from the OAuth 2.1 lesson.", "Next comes discovery."],
+        )
+        self.assertEqual(
+            T.split_sentences("See Section 5.2. Then check /.well-known/oauth-authorization-server. Done."),
+            ["See Section 5.2.", "Then check /.well-known/oauth-authorization-server.", "Done."],
+        )
+        self.assertEqual(
+            T.split_sentences("Use PKCE, e.g. S256, vs. plain. Done."),
+            ["Use PKCE, e.g. S256, vs. plain.", "Done."],
+        )
+        self.assertEqual(
+            T.split_sentences('He said "hello." Next?'),
+            ['He said "hello."', "Next?"],
+        )
+
     def test_words_from_tts_one_to_one_drops_punctuation(self):
         toks = [{"w": "Hello", "start": 0.1, "end": 0.5}, {"w": ",", "start": 0.5, "end": 0.6},
                 {"w": "world", "start": 0.7, "end": 1.2}, {"w": ".", "start": 1.2, "end": 1.3}]
@@ -200,6 +218,10 @@ class SharedVectorTests(unittest.TestCase):
             self.assertEqual(explainer.norm_name(x), want, repr(x))
         for fn, x, py, _ts in self.V["known_disagreements"]:
             self.assertEqual(explainer.norm_name(x), py, repr(x))
+
+    def test_sentences(self):
+        for x, want in self.V["sentences"]:
+            self.assertEqual(T.split_sentences(x), want, repr(x))
 
 
 if __name__ == "__main__": unittest.main()

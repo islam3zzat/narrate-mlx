@@ -8,7 +8,8 @@ from __future__ import annotations
 import functools
 import re
 
-SENT_RE = re.compile(r"[^.!?\u061F]+[.!?\u061F]+(?:\s|$)|[^.!?\u061F]+$")   # \u061F is the Arabic question mark
+_ABBR_RE = re.compile(r"\b(e\.g|i\.e|vs|etc|approx|Dr|Mr|Mrs|Ms)\.", re.IGNORECASE)
+SENT_RE = re.compile(r".+?(?:[.!?\u061F]+[\"')\u201D\u2019]*(?=\s|$)|$)", re.DOTALL)   # \u061F is the Arabic question mark
 STOP = set("""a an the and or but of to in on at for with by from as is are was were be been it its this that these
 those then than so not no into out up down over about per via your you we they their our i he she his her them
 which who whom what when where how why can could should would will may might do does did has have had""".split())
@@ -97,7 +98,9 @@ def ar_stem(w: str) -> str:
 
 
 def split_sentences(text: str) -> list[str]:
-    return [s.strip() for s in SENT_RE.findall(text) if s.strip()] or [text.strip()]
+    protected = _ABBR_RE.sub(lambda m: m.group(0).replace(".", "\x00"), text)
+    parts = [s.replace("\x00", ".").strip() for s in SENT_RE.findall(protected)]
+    return [s for s in parts if s] or [text.strip()]
 
 
 def validate_alignment(items: list[dict], spoken: str, dur: float) -> str | None:

@@ -11,7 +11,11 @@ const has = (ws: string[], re: RegExp) => ws.some((w) => re.test(w));
 // ---- sentences ----
 T(sentences('One thing. Another thing! A third? Yes.').length === 4, 'sentences: four');
 T(sentences('It costs 3.5 dollars at 14:02 UTC. Done.').length === 2, 'sentences: decimals and times do not split');
-T(sentences('Use a tool, e.g. a hammer. Then rest.').length === 2, 'sentences: e.g. does not split');
+T(sentences('Both rules come from the OAuth 2.1 lesson. Next.').join('|') === 'Both rules come from the OAuth 2.1 lesson.|Next.', 'sentences: dotted version keeps sentence lead');
+T(sentences('Fetch /.well-known/oauth-authorization-server. Done.').join('|') === 'Fetch /.well-known/oauth-authorization-server.|Done.', 'sentences: dot-prefixed path does not split');
+T(sentences('Use a tool, e.g. a hammer, vs. none. Then rest.').length === 2, 'sentences: e.g. and vs. do not split');
+T(sentences('He said "hello." Next?').join('|') === 'He said "hello."|Next?', 'sentences: closing quote stays attached');
+T(sentences('أين الخادم؟ هنا.').join('|') === 'أين الخادم؟|هنا.', 'sentences: Arabic question mark splits');
 
 // ---- 1. numbers per sentence ----
 T(numericTokens('At 14:02 the error rate hit 99.9% on 3 hosts').length === 3, 'numericTokens: digits');
